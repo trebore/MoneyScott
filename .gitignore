@@ -1,0 +1,12 @@
+# секреты
+.env
+.dev.vars
+# личные финансовые данные — только локально
+*.csv
+import.sql
+Макеты/
+screen.jpg
+# служебное
+.wrangler/
+node_modules/
+debug_*

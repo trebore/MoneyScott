@@ -1,0 +1,18 @@
+name = "finance-bot"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "finance-bot-db"
+database_id = "76a7dfdd-db09-4ccb-8337-7ad0ee06b7a1"
+
+# Раз в час: автоплатежи и курсы ЦБ
+[triggers]
+crons = ["5 * * * *"]
+
+[vars]
+APP_URL = "https://finance-bot.scott-fin-bot.workers.dev/"
