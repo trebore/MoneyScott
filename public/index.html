@@ -17,6 +17,8 @@
 body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.35 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding-bottom:calc(96px + max(env(safe-area-inset-bottom),var(--tg-safe-area-inset-bottom,0px)))}
 button,input,select{font:inherit;color:inherit}
 button{border:0;background:none;cursor:pointer;padding:0}
+/* частые тапы (стирание) iOS принимал за двойной тап и сдвигал экран; привязку прокрутки при перерисовке статей тоже отключаем */
+html{touch-action:manipulation;overflow-anchor:none}
 /* во весь экран Telegram сообщает отступы под вырез экрана и свои кнопки «×» и «⋯»;
    на широком экране (компьютер) держим колонку как у телефона по центру */
 #main,.sheet{max-width:600px;margin-left:auto;margin-right:auto}
@@ -41,10 +43,23 @@ h4{margin:16px 0 6px;font-size:13px;color:var(--hint);font-weight:500}
 /* стиль калькулятора iOS: плотные «стеклянные» круги, служебные — цветом вида операции */
 .keypad button{display:flex;align-items:center;justify-content:center;width:66px;height:66px;border-radius:50%;font-size:29px;color:var(--tx);background:linear-gradient(color-mix(in srgb,var(--bg2),#fff 7%),var(--bg2));box-shadow:inset 0 1px 0 rgba(255,255,255,.12),inset 0 0 0 1px var(--line)}
 .keypad button.fn{background:var(--k);color:#fff}
-.keypad button:active{filter:brightness(1.35)}
+/* как в iOS: при касании кнопка вспыхивает сразу, после отпускания плавно гаснет */
+.keypad button{transition:filter .45s ease-out}
+.keypad button:active{filter:brightness(1.6);transition:none}
 .row{display:flex;gap:6px;margin:8px 0}
 .row input,.search,.form input,.form select,.sheet input,.sheet select{background:var(--bg2);border:0;border-radius:10px;padding:10px;width:100%;min-width:0}
-.row input[type=date]{flex:0 0 150px}
+.dpick{display:contents}
+.datebtn{display:block;width:100%;background:var(--bg2);border-radius:10px;padding:10px;text-align:left;color:var(--tx)}
+.row .datebtn{flex:0 0 150px;width:auto}
+.sheet .datebtn{margin-top:4px;font-size:15px}
+/* выбор даты тремя барабанами: день, месяц, год */
+.wheels{position:relative;isolation:isolate;display:flex;flex-wrap:wrap;gap:0 4px;margin:6px 0;padding:0 8px;background:var(--bg2);border-radius:14px}
+.wheels::before{content:'';position:absolute;z-index:-1;left:8px;right:8px;top:72px;height:36px;border-radius:9px;background:color-mix(in srgb,var(--hint) 22%,transparent)}
+.wheel{flex:1;min-width:0;height:180px;box-sizing:border-box;padding:72px 0;overflow-y:auto;scroll-snap-type:y mandatory;scrollbar-width:none;perspective:500px;-webkit-mask-image:linear-gradient(transparent,#000 30%,#000 70%,transparent);mask-image:linear-gradient(transparent,#000 30%,#000 70%,transparent)}
+.wheel::-webkit-scrollbar{display:none}
+.wheel:nth-child(2){flex:1.7}
+.wheel div{height:36px;line-height:36px;text-align:center;font-size:19px;white-space:nowrap;scroll-snap-align:center;color:var(--tx)}
+.wheels .more{flex-basis:100%;padding:6px 0 10px}
 .cats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:6px}
 .cats button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;height:60px;padding:4px;border-radius:12px;background:var(--bg2);font-size:12px;min-width:0}
 .cats i{font-style:normal;font-size:22px}

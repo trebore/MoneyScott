@@ -165,7 +165,7 @@ function entry() {
     <div class="chips">${chips}</div>
     <div class="display" id="display">${shown()}</div>
     <div class="keypad ${k}">${keys}</div>
-    <div class="row"><input type="date" data-in="date" value="${st.date || today()}"><input data-in="note" placeholder="Комментарий" value="${esc(st.note)}"></div>
+    <div class="row">${dateField('data-in="date"', st.date || today())}<input data-in="note" placeholder="Комментарий" value="${esc(st.note)}"></div>
     ${bottom}
     ${recent.length ? groups(recent) : '<h4>За последние дни записей нет</h4>'}`;
 }
@@ -579,7 +579,7 @@ function goalForm(g) {
     { k: 'name', label: 'Название', type: 'text' },
     { k: 'target', label: 'Сколько накопить', type: 'money' },
     { k: 'cur', label: 'Валюта', type: 'select', opts: curOpts() },
-    { k: 'deadline', label: 'К какой дате (необязательно)', type: 'date' },
+    { k: 'deadline', label: 'К какой дате (необязательно)', type: 'date', optional: true },
     { k: 'accs', label: 'Какие счета считать', type: 'accs' },
   ], g, (v) => {
     if (!v.name) throw new Error('Укажите название');
@@ -627,7 +627,8 @@ function field(f, v, all) {
       `<label class="check"><input type="checkbox" name="accs" value="${a.id}" ${set.has(a.id) ? 'checked' : ''}> ${esc(a.name)} · ${fmt(a.bal, a.cur)}</label>`).join('');
   }
   else if (f.type === 'emoji') inp = `<input ${n} value="${esc(v)}"><div class="emojis">${EMOJI.map((e) => `<span data-emoji="${e}">${e}</span>`).join('')}</div>`;
-  else inp = `<input ${n} type="${f.type === 'date' ? 'date' : f.type === 'int' ? 'number' : 'text'}" value="${esc(v)}">`;
+  else if (f.type === 'date') inp = dateField(n, v || '', f.optional);
+  else inp = `<input ${n} type="${f.type === 'int' ? 'number' : 'text'}" value="${esc(v)}">`;
   return `<label>${esc(f.label)}${inp}</label>`;
 }
 function form(title, fields, vals, onSave, onDel) {
@@ -684,6 +685,58 @@ function sheetList(title, html) {
 }
 function closeSheet() { $('#sheet').hidden = true; backButton(); }
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeSheet(); });
+
+// ---------- выбор даты тремя барабанами, как в iOS ----------
+const MON = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+const ROW = 36; // высота строки барабана, как в CSS .wheel div
+const dateLabel = (v) => (v ? `${+v.slice(8)} ${MON[+v.slice(5, 7) - 1]} ${v.slice(0, 4)}` : '—');
+// значение лежит в скрытом поле (его читают форма и data-in), кнопка только показывает дату
+const dateField = (attrs, v, clear) => `<span class="dpick"><input type="hidden" ${attrs} value="${esc(v)}"><button type="button" class="datebtn"${clear ? ' data-clear="1"' : ''}>${dateLabel(v)}</button></span>`;
+function toggleWheels(btn) {
+  const host = btn.closest('.row,label'), open = host.nextElementSibling?.classList.contains('wheels');
+  document.querySelectorAll('.wheels').forEach((w) => w.remove());
+  if (open) return;
+  const inp = btn.previousElementSibling, d = dt(inp.value || today());
+  let y = d.getFullYear(), m = d.getMonth(), dd = d.getDate();
+  const ty = new Date().getFullYear(), years = [];
+  for (let i = Math.min(ty - 10, y); i <= Math.max(ty + 5, y); i++) years.push(i);
+  const box = document.createElement('div');
+  box.className = 'wheels';
+  host.after(box);
+  const days = () => new Date(y, m + 1, 0).getDate();
+  const write = (v) => { inp.value = v; btn.textContent = dateLabel(v); inp.dispatchEvent(new Event('input', { bubbles: true })); };
+  const set = () => { dd = Math.min(dd, days()); write(`${y}-${String(m + 1).padStart(2, '0')}-${String(dd).padStart(2, '0')}`); };
+  // наклон строк по расстоянию от центра — эффект барабана
+  const tilt = (w) => [...w.children].forEach((c, i) => { const o = i - w.scrollTop / ROW; c.style.transform = `rotateX(${-o * 20}deg)`; c.style.opacity = Math.max(0.25, 1 - Math.abs(o) * 0.3); });
+  const wheel = (items, idx, pick) => {
+    const w = document.createElement('div');
+    w.className = 'wheel';
+    w.fill = (list) => { w.innerHTML = list.map((t) => `<div>${t}</div>`).join(''); };
+    w.fill(items);
+    box.append(w);
+    w.scrollTop = idx * ROW;
+    tilt(w);
+    let t;
+    w.onscroll = () => { tilt(w); clearTimeout(t); t = setTimeout(() => { const i = Math.min(Math.round(w.scrollTop / ROW), w.children.length - 1); if (i !== idx) { idx = i; pick(i); } }, 120); };
+    w.onclick = (e) => { const i = [...w.children].indexOf(e.target); if (i >= 0) w.scrollTo({ top: i * ROW, behavior: 'smooth' }); };
+    return w;
+  };
+  const range = (n) => Array.from({ length: n }, (_, i) => i + 1);
+  const dayW = wheel(range(days()), dd - 1, (i) => { dd = i + 1; set(); });
+  const redays = () => { if (dayW.children.length !== days()) { dayW.fill(range(days())); dd = Math.min(dd, days()); dayW.scrollTop = (dd - 1) * ROW; tilt(dayW); } set(); };
+  wheel(MON, m, (i) => { m = i; redays(); });
+  wheel(years, years.indexOf(y), (i) => { y = years[i]; redays(); });
+  if (btn.dataset.clear) {
+    const c = document.createElement('button');
+    c.className = 'more'; c.textContent = 'Убрать дату';
+    c.onclick = () => { write(''); box.remove(); };
+    box.append(c);
+  }
+  if (!inp.value) set();
+  box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('.datebtn'); if (b) { e.preventDefault(); toggleWheels(b); } });
+document.addEventListener('touchstart', () => {}, { passive: true }); // без этого iOS не показывает :active (вспышку кнопок)
 
 // ---------- действия ----------
 const A = {
