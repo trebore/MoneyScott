@@ -89,7 +89,7 @@ const active = () => D.accounts.filter((a) => !a.archived);
 const counted = () => D.accounts.filter((a) => !a.archived || a.in_total); // входят в «Всего»
 const nonEmpty = (a) => Math.round(a.cash) !== 0;
 const conv = (c, from, to = D.user.base) => (from === to ? c : (c * (D.rates[from] || 1)) / (D.rates[to] || 1));
-const inBase = (o) => conv(o.amt, D.A[o.acc].cur);
+const inBase = (o) => (o.rub != null ? conv(o.rub, 'RUB') : conv(o.amt, D.A[o.acc].cur)); // rub — расход в валюте по курсу на дату
 const catsOf = (kind) => D.cats.filter((c) => c.kind === kind && !c.archived)
   .sort((a, b) => (D.use[b.id] || 0) - (D.use[a.id] || 0) || (D.useAll[b.id] || 0) - (D.useAll[a.id] || 0) || a.name.localeCompare(b.name));
 const accsOf = (kind) => active().sort((a, b) => (D.accUse[kind][b.id] || 0) - (D.accUse[kind][a.id] || 0) || a.sort - b.sort);

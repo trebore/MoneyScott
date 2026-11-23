@@ -41,6 +41,7 @@ export default {
   async scheduled(_ev, env) {
     await refreshRates(env).catch((e) => console.log('rates', e));
     await runRecur(env);
+    await fixRub(env).catch((e) => console.log('rub', e));
     await remindRecur(env);
     const syms = (await env.DB.prepare('SELECT DISTINCT symbol FROM holdings').all()).results.map((r) => r.symbol);
     if (syms.length) await refreshQuotes(env, syms, weekend() ? AGE.weekend : AGE.cron);
@@ -120,6 +121,29 @@ async function refreshRates(env) {
   const day = d.Date.slice(0, 10);
   const st = env.DB.prepare('INSERT OR REPLACE INTO rates(cur,rub,updated) VALUES (?,?,?)');
   await env.DB.batch([st.bind('RUB', 1, day), ...Object.values(d.Valute).map((v) => st.bind(v.CharCode, v.Value / v.Nominal, day))]);
+}
+
+// Расход в валюте фиксируем в рублях по курсу ЦБ на дату операции: потом курс на отчёты не влияет.
+// budget — сколько запросов к архиву ЦБ можно сделать за раз (лимит подзапросов Cloudflare — 50).
+export async function fixRub(env, budget = 25) {
+  const { results } = await env.DB.prepare(`SELECT o.id, o.date, o.amt, a.cur FROM ops o JOIN accounts a ON a.id=o.acc
+    WHERE o.kind='exp' AND o.rub IS NULL AND a.cur<>'RUB' ORDER BY o.date DESC LIMIT 1000`).all();
+  const byDate = {};
+  for (const o of results) (byDate[o.date] ||= []).push(o);
+  const today = new Date().toISOString().slice(0, 10), now = await getRates(env), upd = env.DB.prepare('UPDATE ops SET rub=? WHERE id=?');
+  const stmts = [];
+  for (const [date, ops] of Object.entries(byDate)) {
+    const d = new Date((date < today ? date : today) + 'T00:00:00Z');
+    let val;
+    while (!val && budget-- > 0) { // в выходные и праздники архива нет — берём предыдущий день
+      const r = await fetch(`https://www.cbr-xml-daily.ru/archive/${d.toISOString().slice(0, 10).replace(/-/g, '/')}/daily_json.js`);
+      if (r.ok) val = (await r.json()).Valute; else d.setUTCDate(d.getUTCDate() - 1);
+    }
+    if (!val) break; // бюджет кончился — остальное в следующий час
+    // валюты нет в списке ЦБ — по текущему курсу, иначе эта дата застрянет навсегда
+    for (const o of ops) stmts.push(upd.bind(Math.round(val[o.cur] ? (o.amt * val[o.cur].Value) / val[o.cur].Nominal : conv(o.amt, o.cur, 'RUB', now)), o.id));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
 }
 
 // ---------- Котировки (Yahoo Finance, без ключа) ----------
@@ -310,7 +334,7 @@ async function api(req, env, path) {
       all('SELECT * FROM accounts WHERE uid=? ORDER BY sort, id'),
       all('SELECT * FROM cats WHERE uid=? ORDER BY name'),
       // shortcut: все операции целиком (≈1500 в год, ~100 КБ); при десятках тысяч — грузить по периодам
-      all('SELECT id,date,kind,acc,amt,cat,to_acc,to_amt,note,created FROM ops WHERE uid=? ORDER BY date DESC, id DESC'),
+      all('SELECT id,date,kind,acc,amt,rub,cat,to_acc,to_amt,note,created FROM ops WHERE uid=? ORDER BY date DESC, id DESC'),
       all('SELECT * FROM recur WHERE uid=? ORDER BY next'),
       all('SELECT * FROM budgets WHERE uid=?'),
       all('SELECT * FROM goals WHERE uid=? ORDER BY id'),
@@ -355,6 +379,10 @@ async function api(req, env, path) {
       if (k !== 'tr' && !row.cat) throw bad('нужна статья');
       if (k !== 'tr') { row.to_acc = null; row.to_amt = null; }
     }
+    if (body.table === 'ops' && ['date', 'acc', 'amt'].some((k) => k in row)) row.rub = null; // пересчитает cron по курсу новой даты
+    // сменили валюту счёта — рублёвые суммы его операций больше не верны
+    if (body.table === 'accounts' && body.row.id && row.cur) await env.DB.prepare(
+      'UPDATE ops SET rub=NULL WHERE uid=?1 AND acc=?2 AND (SELECT cur FROM accounts WHERE id=?2)<>?3').bind(uid, body.row.id, row.cur).run();
     const keys = Object.keys(row);
     if (!keys.length) throw bad('пусто');
     let id = body.row.id;

@@ -159,7 +159,7 @@ async function action(env, uid, user, ui, c, a, x) {
     case 'os': ui.sub = a; return;
     case 'oa': case 'oc': {
       const o = await own(env, 'ops', ui.op, uid), t = await own(env, c === 'oa' ? 'accounts' : 'cats', a, uid);
-      if (o && t) await env.DB.prepare(`UPDATE ops SET ${c === 'oa' ? 'acc' : 'cat'}=? WHERE id=? AND uid=?`).bind(t.id, o.id, uid).run();
+      if (o && t) await env.DB.prepare(`UPDATE ops SET ${c === 'oa' ? 'acc=?, rub=NULL' : 'cat=?'} WHERE id=? AND uid=?`).bind(t.id, o.id, uid).run();
       delete ui.sub; return;
     }
     case 'od': {
@@ -327,12 +327,12 @@ async function report(env, uid, user, ui) {
   const from = first.toISOString().slice(0, 10), to = last.toISOString().slice(0, 10), kind = ui.rk || 'exp';
   const title = first.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric', timeZone: 'UTC' }).replace(' г.', '');
   const { results } = await env.DB.prepare(
-    `SELECT o.cat, o.amt, a.cur, c.name, c.icon FROM ops o JOIN accounts a ON a.id=o.acc LEFT JOIN cats c ON c.id=o.cat
+    `SELECT o.cat, o.amt, o.rub, a.cur, c.name, c.icon FROM ops o JOIN accounts a ON a.id=o.acc LEFT JOIN cats c ON c.id=o.cat
      WHERE o.uid=? AND o.kind=? AND o.date BETWEEN ? AND ?`).bind(uid, kind, from, to).all();
   const rates = await getRates(env), by = {};
   let total = 0;
   for (const r of results) {
-    const v = conv(r.amt, r.cur, user.base, rates);
+    const v = r.rub != null ? conv(r.rub, 'RUB', user.base, rates) : conv(r.amt, r.cur, user.base, rates);
     (by[r.cat] ||= { name: r.name, icon: r.icon, v: 0 }).v += v;
     total += v;
   }
