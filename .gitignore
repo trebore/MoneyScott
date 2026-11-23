@@ -10,3 +10,4 @@ screen.jpg
 .wrangler/
 node_modules/
 debug_*
+*.xlsx
