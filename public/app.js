@@ -18,6 +18,8 @@ const price = (p, cur) => p.toLocaleString('ru-RU', { minimumFractionDigits: 2, 
 const COLORS = ['#7b8cf0', '#8ed55e', '#f5d454', '#f08a24', '#f2645a', '#a66fd1', '#2ec4f0', '#f0c419', '#3ddc97', '#e85d9a', '#5b6cff', '#b0b0b0'];
 const EMOJI = '🍎🍽☕🍔🛒🏠🏘🔌💧🚌🚕🚗⛽✈️🌴🎳🎮🎬🎵📚🎁👖👕👟✂️💊🦷🏋📱🌐💼🧾🐱🐶🛠💳💰⏱🐷⭐📈🏦👶❤️•'.match(/\p{Extended_Pictographic}️?|•/gu);
 const KIND = { exp: 'Расход', inc: 'Доход', tr: 'Перевод' };
+// значок «стереть» как в калькуляторе iOS: ярлычок с крестиком
+const DEL = '<svg width="30" height="22" viewBox="0 0 30 22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"><path d="M10 2h16a2.5 2.5 0 0 1 2.5 2.5v13A2.5 2.5 0 0 1 26 20H10L1.5 11z"/><path d="M14 7l8 8M22 7l-8 8"/></svg>';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -145,7 +147,7 @@ function entry() {
   const chipAccs = k === 'tr' ? [...accsOf(k), ...D.accounts.filter((a) => a.archived && nonEmpty(a))] : accsOf(k);
   const chips = chipAccs.map((a) => `<button class="chip ${a.id === st.acc ? 'on' : ''}" data-a="acc" data-v="${a.id}"><b>${a.archived ? '🗄 ' : ''}${esc(a.name)}</b><small>${fmt(a.cash, a.cur)}</small></button>`).join('');
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫']
-    .map((x) => `<button class="${/\d/.test(x) ? '' : 'fn'}" data-a="key" data-v="${x}">${x === '.' ? ',' : x}</button>`).join('');
+    .map((x) => `<button class="${/\d/.test(x) ? '' : 'fn'}" data-a="key" data-v="${x}">${x === '.' ? ',' : x === '⌫' ? DEL : x}</button>`).join('');
   let bottom;
   if (k === 'tr') {
     const to = D.A[st.to], diff = acc && to && to.cur !== acc.cur;
