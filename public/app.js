@@ -560,7 +560,7 @@ function holdForm(h) {
   h = h || { acc: def?.id, symbol: '', qty: null, avg: null };
   const q = D.quotes[h.symbol];
   form(isNew ? 'Новая бумага' : `${h.symbol}${q ? ' · ' + price(q.price, q.cur) : ''}`, [
-    { k: 'acc', label: 'Счёт', type: 'select', opts: active().map((a) => [a.id, `${a.name} (${a.cur})`]) },
+    { k: 'acc', label: 'Счёт', type: 'select', opts: D.accounts.filter((a) => !a.archived || a.id === h.acc).map((a) => [a.id, `${a.name} (${a.cur})`]) }, // архивный счёт бумаги — тоже, иначе при сохранении она переедет
     { k: 'symbol', label: 'Тикер Yahoo: VUAA.L — Лондон, EMIM.AS — Амстердам, VWCE.DE — Германия, VOO — США', type: 'text' },
     { k: 'qty', label: 'Количество, шт', type: 'num' },
     { k: 'avg', label: `Средняя цена покупки${q ? ', ' + q.cur : ' (в валюте котировки)'} — необязательно`, type: 'money', optional: true },
