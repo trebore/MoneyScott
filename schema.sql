@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS ops (
   acc INTEGER NOT NULL, amt INTEGER NOT NULL,
   cat INTEGER, to_acc INTEGER, to_amt INTEGER,
   note TEXT NOT NULL DEFAULT '', created INTEGER,
-  rub INTEGER                       -- расход в валюте: сумма в копейках по курсу ЦБ на дату (заполняет cron)
+  rub INTEGER                       -- расход в валюте: сумма в копейках по курсу ЦБ на момент записи
 );
 CREATE INDEX IF NOT EXISTS ops_uid_date ON ops(uid, date);
 CREATE TABLE IF NOT EXISTS recur (

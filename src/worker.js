@@ -41,7 +41,7 @@ export default {
   async scheduled(_ev, env) {
     await refreshRates(env).catch((e) => console.log('rates', e));
     await runRecur(env);
-    await fixRub(env).catch((e) => console.log('rub', e));
+    await fixRub(env);
     await remindRecur(env);
     const syms = (await env.DB.prepare('SELECT DISTINCT symbol FROM holdings').all()).results.map((r) => r.symbol);
     if (syms.length) await refreshQuotes(env, syms, weekend() ? AGE.weekend : AGE.cron);
@@ -103,6 +103,7 @@ export async function insertOp(env, uid, o) {
   const r = await env.DB.prepare(
     'INSERT INTO ops(uid,date,kind,acc,amt,cat,to_acc,to_amt,note,created) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING *')
     .bind(uid, o.date, o.kind, o.acc, o.amt, o.cat ?? null, o.to_acc ?? null, o.to_amt ?? null, o.note || '', Date.now()).first();
+  await fixRub(env);
   await env.DB.prepare('UPDATE users SET last_acc=? WHERE id=?').bind(o.acc, uid).run();
   return r;
 }
@@ -123,28 +124,10 @@ async function refreshRates(env) {
   await env.DB.batch([st.bind('RUB', 1, day), ...Object.values(d.Valute).map((v) => st.bind(v.CharCode, v.Value / v.Nominal, day))]);
 }
 
-// Расход в валюте фиксируем в рублях по курсу ЦБ на дату операции: потом курс на отчёты не влияет.
-// budget — сколько запросов к архиву ЦБ можно сделать за раз (лимит подзапросов Cloudflare — 50).
-export async function fixRub(env, budget = 25) {
-  const { results } = await env.DB.prepare(`SELECT o.id, o.date, o.amt, a.cur FROM ops o JOIN accounts a ON a.id=o.acc
-    WHERE o.kind='exp' AND o.rub IS NULL AND a.cur<>'RUB' ORDER BY o.date DESC LIMIT 1000`).all();
-  const byDate = {};
-  for (const o of results) (byDate[o.date] ||= []).push(o);
-  const today = new Date().toISOString().slice(0, 10), now = await getRates(env), upd = env.DB.prepare('UPDATE ops SET rub=? WHERE id=?');
-  const stmts = [];
-  for (const [date, ops] of Object.entries(byDate)) {
-    const d = new Date((date < today ? date : today) + 'T00:00:00Z');
-    let val;
-    while (!val && budget-- > 0) { // в выходные и праздники архива нет — берём предыдущий день
-      const r = await fetch(`https://www.cbr-xml-daily.ru/archive/${d.toISOString().slice(0, 10).replace(/-/g, '/')}/daily_json.js`);
-      if (r.ok) val = (await r.json()).Valute; else d.setUTCDate(d.getUTCDate() - 1);
-    }
-    if (!val) break; // бюджет кончился — остальное в следующий час
-    // валюты нет в списке ЦБ — по текущему курсу, иначе эта дата застрянет навсегда
-    for (const o of ops) stmts.push(upd.bind(Math.round(val[o.cur] ? (o.amt * val[o.cur].Value) / val[o.cur].Nominal : conv(o.amt, o.cur, 'RUB', now)), o.id));
-  }
-  if (stmts.length) await env.DB.batch(stmts);
-}
+// Расход в валюте фиксируем в рублях по курсу ЦБ на момент записи (rates обновляется раз в час) — потом курс на отчёты не влияет.
+// Заполняет всё незаполненное; без курса (валюты нет у ЦБ) остаётся NULL и считается по текущему.
+export const fixRub = (env) => env.DB.prepare(`UPDATE ops SET rub=(SELECT ROUND(ops.amt*r.rub) FROM accounts a JOIN rates r ON r.cur=a.cur
+  WHERE a.id=ops.acc AND a.cur<>'RUB') WHERE rub IS NULL AND kind='exp'`).run();
 
 // ---------- Котировки (Yahoo Finance, без ключа) ----------
 // shortcut: неофициальный эндпоинт Yahoo; если начнёт отвечать 429/403 с Cloudflare — перейти на ключевой API (Twelve Data/EODHD)
@@ -379,7 +362,6 @@ async function api(req, env, path) {
       if (k !== 'tr' && !row.cat) throw bad('нужна статья');
       if (k !== 'tr') { row.to_acc = null; row.to_amt = null; }
     }
-    if (body.table === 'ops' && ['date', 'acc', 'amt'].some((k) => k in row)) row.rub = null; // пересчитает cron по курсу новой даты
     // сменили валюту счёта — рублёвые суммы его операций больше не верны
     if (body.table === 'accounts' && body.row.id && row.cur) await env.DB.prepare(
       'UPDATE ops SET rub=NULL WHERE uid=?1 AND acc=?2 AND (SELECT cur FROM accounts WHERE id=?2)<>?3').bind(uid, body.row.id, row.cur).run();
@@ -387,6 +369,9 @@ async function api(req, env, path) {
     if (!keys.length) throw bad('пусто');
     let id = body.row.id;
     if (id) {
+      // сменили сумму или счёт — рубли пересчитать по текущему курсу; правка заметки/даты фиксацию не трогает
+      if (body.table === 'ops') await env.DB.prepare('UPDATE ops SET rub=NULL WHERE id=? AND uid=? AND (amt<>COALESCE(?,amt) OR acc<>COALESCE(?,acc))')
+        .bind(id, uid, row.amt ?? null, row.acc ?? null).run();
       const r = await env.DB.prepare(`UPDATE ${body.table} SET ${keys.map((k) => k + '=?').join(',')} WHERE id=? AND uid=?`)
         .bind(...keys.map((k) => row[k]), id, uid).run();
       if (!r.meta.changes) return json({ error: 'не найдено' }, 404);
@@ -395,6 +380,8 @@ async function api(req, env, path) {
       id = (await env.DB.prepare(`INSERT INTO ${body.table}(uid,${keys.join(',')}) VALUES (?${',?'.repeat(keys.length)}) RETURNING id`)
         .bind(uid, ...keys.map((k) => row[k])).first()).id;
     }
+    if (body.table === 'ops') await fixRub(env);
+    if (body.table === 'accounts' && row.cur) await fixRub(env);
     if (body.table === 'ops') await env.DB.prepare('UPDATE users SET last_acc=? WHERE id=?').bind(row.acc ?? user.last_acc, uid).run();
     return json({ id });
   }

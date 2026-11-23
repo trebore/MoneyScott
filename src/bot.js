@@ -2,7 +2,7 @@
 // Механики — как в мини-приложении: цифровая клавиатура, счета и статьи по частоте/сумме/комментарию.
 import { parseEntry, matchCat, matchAcc, rankCats, catByNote, evalExpr } from '../public/lib.js';
 import {
-  tg, fmt, localDate, ensureUser, activeAccounts, catsByUsage, insertOp, getRates, conv, loadHist, holdingsByAcc, BAL, accBalance,
+  tg, fmt, localDate, ensureUser, activeAccounts, catsByUsage, insertOp, getRates, conv, fixRub, loadHist, holdingsByAcc, BAL, accBalance,
 } from './worker.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -160,6 +160,7 @@ async function action(env, uid, user, ui, c, a, x) {
     case 'oa': case 'oc': {
       const o = await own(env, 'ops', ui.op, uid), t = await own(env, c === 'oa' ? 'accounts' : 'cats', a, uid);
       if (o && t) await env.DB.prepare(`UPDATE ops SET ${c === 'oa' ? 'acc=?, rub=NULL' : 'cat=?'} WHERE id=? AND uid=?`).bind(t.id, o.id, uid).run();
+      if (o && t && c === 'oa') await fixRub(env);
       delete ui.sub; return;
     }
     case 'od': {
