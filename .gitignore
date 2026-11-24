@@ -11,3 +11,5 @@ screen.jpg
 node_modules/
 debug_*
 *.xlsx
+reports/
+broker/
