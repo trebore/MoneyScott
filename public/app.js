@@ -15,7 +15,7 @@ if (phone && tgv('8.0') && fsWanted() && !tg.isFullscreen) tg.requestFullscreen(
 
 const SYM = { RUB: '₽', KZT: '₸', USD: '$', EUR: '€', GBP: '£' };
 const price = (p, cur) => p.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) + ' ' + (SYM[cur] || cur);
-const COLORS = ['#7b8cf0', '#8ed55e', '#f5d454', '#f08a24', '#f2645a', '#a66fd1', '#2ec4f0', '#f0c419', '#3ddc97', '#e85d9a', '#5b6cff', '#b0b0b0'];
+const COLORS = ['#4f46e5', '#0ea5e9', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316', '#64748b'];
 const EMOJI = '🍎🍽☕🍔🛒🏠🏘🔌💧🚌🚕🚗⛽✈️🌴🎳🎮🎬🎵📚🎁👖👕👟✂️💊🦷🏋📱🌐💼🧾🐱🐶🛠💳💰⏱🐷⭐📈🏦👶❤️•'.match(/\p{Extended_Pictographic}️?|•/gu);
 const KIND = { exp: 'Расход', inc: 'Доход', tr: 'Перевод' };
 // значок «стереть» как в калькуляторе iOS: ярлычок с крестиком
@@ -52,8 +52,15 @@ async function call(path, body = {}) {
 }
 const say = (m) => (tg?.showAlert ? tg.showAlert(m) : console.log(m));
 const ask = (m, cb) => (tg?.showConfirm ? tg.showConfirm(m, cb) : cb(true));
-const act = async (fn) => { try { await fn(); } catch (e) { say(e.message); } };
-const haptic = () => tg?.HapticFeedback?.notificationOccurred('success');
+// виброотклик Telegram: 'select' | 'tap' (лёгкий) | 'press' (средний, важное) | 'success' | 'error'; вне Telegram ничего не делает
+const haptic = (t) => {
+  const h = tg?.HapticFeedback;
+  if (!t || !h || !tgv('6.1')) return;
+  if (t === 'select') h.selectionChanged();
+  else if (t === 'tap' || t === 'press') h.impactOccurred(t === 'tap' ? 'light' : 'medium');
+  else h.notificationOccurred(t);
+};
+const act = async (fn) => { try { await fn(); } catch (e) { haptic('error'); say(e.message); } };
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1500); }
 
 async function load() {
@@ -190,7 +197,7 @@ function key(x) {
   updCats();
 }
 const amount = () => { const v = evalExpr(st.expr || ''); if (!(v > 0)) throw new Error('Введите сумму'); return Math.round(v * 100); };
-async function saved(msg) { st.allCats = false; st.expr = ''; st.note = ''; st.date = ''; st.toAmt = ''; haptic(); toast(msg); await load(); }
+async function saved(msg) { st.allCats = false; st.expr = ''; st.note = ''; st.date = ''; st.toAmt = ''; haptic('success'); toast(msg); await load(); }
 
 // ----- Счета -----
 function accounts() {
@@ -281,8 +288,9 @@ function reports() {
   const days = Math.max(1, Math.round((dt(end) - dt(from)) / 864e5) + 1);
   const rows = D.pie.map(([cid, v], i) => {
     const c = D.C[cid], pct = total ? Math.round((v / total) * 100) : 0;
-    return `<button class="bar-row" data-a="catOps" data-v="${cid}"><div class="bar" style="width:${Math.max(pct, 1)}%;background:${COLORS[i % COLORS.length]}"></div>
-      <div class="line"><span>${esc(c?.icon)} ${esc(c?.name)}</span><span>${pct}% · <span class="${r.kind}">${fmt(v, D.user.base)}</span></span></div></button>`;
+    const col = COLORS[i % COLORS.length];
+    return `<button class="bar-row" data-a="catOps" data-v="${cid}"><div class="line"><span><i class="dot" style="background:${col}"></i>${esc(c?.icon)} ${esc(c?.name)}</span><span><span class="${r.kind}">${fmt(v, D.user.base)}</span> · ${pct}%</span></div>
+      <div class="bar thin" style="width:${Math.max(pct, 1)}%;background:${col}"></div></button>`;
   }).join('');
   const accOpts = `<option value="0">Все счета</option>` + D.accounts.map((a) => `<option value="${a.id}" ${a.id === r.acc ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
   return top + seg('repMode', [['day', 'День'], ['month', 'Месяц'], ['year', 'Год']], r.mode) + periodNav(title, 'repOff') +
@@ -290,7 +298,8 @@ function reports() {
     seg('repKind', [['exp', 'Расходы'], ['inc', 'Доходы']], r.kind) +
     `<div class="sum">${r.kind === 'exp' ? 'Всего потрачено' : 'Всего получено'}: <b class="${r.kind}">${fmt(total, D.user.base)}</b>
       ${r.mode !== 'day' ? `<small>в среднем ${fmt(total / days, D.user.base)} в день</small>` : ''}</div>
-    ${D.pie.length ? '<div class="chart-box pie"><canvas id="chart"></canvas></div>' : '<h4 style="text-align:center">Нет операций</h4>'}${rows}`;
+    ${D.pie.length ? `<div class="card"><div class="chart-box pie"><canvas id="chart"></canvas>
+      <div class="donut-c"><b>${money(total / 100)}</b><small>${r.kind === 'exp' ? 'потрачено' : 'получено'}</small></div></div>${rows}</div>` : '<h4 style="text-align:center">Нет операций</h4>'}`;
 }
 
 function budgetView() {
@@ -378,25 +387,13 @@ function chartsView() {
     <small style="text-align:center">в ${D.user.base} по текущему курсу ЦБ${isBal ? '' : ' · нажмите на столбик — операции за месяц'}</small>`;
 }
 
-// Итог в центре кольца
-const centerText = {
-  id: 'center',
-  afterDraw(c, _a, o) {
-    if (!o?.text) return;
-    const { ctx, chartArea: { left, right, top, bottom } } = c, x = (left + right) / 2, y = (top + bottom) / 2, f = Chart.defaults.font.family;
-    ctx.save();
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = o.color; ctx.font = `600 19px ${f}`; ctx.fillText(o.text, x, y - 9);
-    ctx.fillStyle = o.hint; ctx.font = `12px ${f}`; ctx.fillText(o.sub, x, y + 13);
-    ctx.restore();
-  },
-};
-
 function drawCharts() {
   const el = $('#chart');
   if (!el || !window.Chart) return;
-  const cs = getComputedStyle(document.body), hint = cs.getPropertyValue('--hint').trim() || '#8e8e93', text = cs.getPropertyValue('--tx').trim() || '#fff';
+  const cs = getComputedStyle(document.body), hint = cs.getPropertyValue('--hint').trim() || '#8e8e93';
   Object.assign(Chart.defaults, { color: hint, maintainAspectRatio: false });
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches; // «уменьшить движение» в настройках телефона
+  if (still) Chart.defaults.animation = false;
   Chart.defaults.font.family = cs.fontFamily; Chart.defaults.font.size = 12;
   const tooltip = { backgroundColor: 'rgba(20,20,22,.92)', padding: 10, cornerRadius: 10, displayColors: false, titleFont: { weight: '600' } };
   const r = st.rep;
@@ -405,14 +402,13 @@ function drawCharts() {
     const total = D.pie.reduce((s, [, v]) => s + v, 0);
     chart = new Chart(el, {
       type: 'doughnut',
-      data: { labels: D.pie.map(([c]) => `${D.C[c]?.icon} ${D.C[c]?.name}`), datasets: [{ data: D.pie.map(([, v]) => v / 100), backgroundColor: COLORS, borderWidth: 2, borderColor: cs.getPropertyValue('--bg').trim() || '#1c1c1e', hoverOffset: 10 }] },
-      plugins: [centerText],
+      data: { labels: D.pie.map(([c]) => `${D.C[c]?.icon} ${D.C[c]?.name}`), datasets: [{ data: D.pie.map(([, v]) => v / 100), backgroundColor: COLORS, borderWidth: 0, hoverOffset: 6 }] },
       options: {
-        cutout: '64%', layout: { padding: 8 },
+        cutout: '68%', layout: { padding: 6 },
+        animation: still ? false : { duration: 500 },
         plugins: {
           legend: { display: false },
-          center: { text: money(total / 100), sub: r.kind === 'exp' ? 'потрачено' : 'получено', color: text, hint },
-          tooltip: { ...tooltip, callbacks: { label: (c) => `${money(c.parsed)} · ${Math.round((c.parsed / (total / 100)) * 100)}%` } },
+          tooltip: { ...tooltip, callbacks: { label: (c) => `${c.label}: ${money(c.parsed)} (${Math.round((c.parsed / (total / 100)) * 100)}%)` } },
         },
         onClick: (_e, els) => { if (els[0]) A.catOps(D.pie[els[0].index][0]); },
       },
@@ -664,6 +660,7 @@ function form(title, fields, vals, onSave, onDel) {
     const b = e.target.closest('[data-f]');
     if (!b) return;
     if (b.dataset.f === 'close') return closeSheet();
+    haptic(b.dataset.f === 'del' ? 'press' : 'tap');
     if (b.dataset.f === 'del') return ask('Удалить?', (ok) => ok && act(async () => { await onDel(); closeSheet(); await load(); }));
     act(async () => {
       const v = read();
@@ -672,7 +669,7 @@ function form(title, fields, vals, onSave, onDel) {
         if (!(v[f.k] > 0)) throw new Error(`${f.label}: введите сумму`);
       }
       await onSave(v);
-      closeSheet(); haptic(); await load();
+      closeSheet(); haptic('success'); await load();
     });
   };
 }
@@ -717,7 +714,7 @@ function toggleWheels(btn) {
     w.scrollTop = idx * ROW;
     tilt(w);
     let t;
-    w.onscroll = () => { tilt(w); clearTimeout(t); t = setTimeout(() => { const i = Math.min(Math.round(w.scrollTop / ROW), w.children.length - 1); if (i !== idx) { idx = i; pick(i); } }, 120); };
+    w.onscroll = () => { tilt(w); clearTimeout(t); t = setTimeout(() => { const i = Math.min(Math.round(w.scrollTop / ROW), w.children.length - 1); if (i !== idx) { idx = i; haptic('select'); pick(i); } }, 120); };
     w.onclick = (e) => { const i = [...w.children].indexOf(e.target); if (i >= 0) w.scrollTo({ top: i * ROW, behavior: 'smooth' }); };
     return w;
   };
@@ -803,12 +800,20 @@ const A = {
   refreshPrices: () => act(async () => {
     const r = await call('prices');
     await load();
+    haptic(r.failed ? 'error' : 'success');
     toast(r.failed ? `Не обновились: ${r.failed}` : 'Цены обновлены');
   }),
   editGoal: (id) => goalForm(D.goals.find((g) => g.id === +id)),
   editRecur: (id) => recurForm(D.recur.find((r) => r.id === +id)),
-  export: () => act(async () => { const r = await call('export'); if (!r.ok) throw new Error(r.error || 'не отправилось'); toast('Файл отправлен в чат'); }),
+  export: () => act(async () => { const r = await call('export'); if (!r.ok) throw new Error(r.error || 'не отправилось'); haptic('success'); toast('Файл отправлен в чат'); }),
 };
+// какой отклик даёт кнопка data-a; кого нет в списке — без вибрации
+const HAP = {
+  select: 'tab go goTr kind acc key allCats arch feedF repView repMode repOff budOff repKind chartT chartN',
+  tap: 'refreshPrices export',
+  press: 'saveOp saveTr',
+};
+const HAP_OF = Object.fromEntries(Object.entries(HAP).flatMap(([t, l]) => l.split(' ').map((a) => [a, t])));
 const IN = {
   date: (v) => (st.date = v),
   note: (v) => { st.note = v; updCats(); },
@@ -828,10 +833,16 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-a]');
   if (el && A[el.dataset.a]) {
     if (el.closest('#sheet') && el.dataset.a === 'editOp') closeSheet();
+    haptic(HAP_OF[el.dataset.a]);
     A[el.dataset.a](el.dataset.v, el);
   }
 });
-document.addEventListener('input', (e) => { const k = e.target.dataset?.in; if (k && IN[k]) IN[k](e.target.value); });
+document.addEventListener('input', (e) => {
+  const k = e.target.dataset?.in;
+  if (!k || !IN[k]) return;
+  if (e.target.tagName === 'SELECT' || e.target.type === 'checkbox') haptic('select'); // фильтры и переключатели
+  IN[k](e.target.value);
+});
 
 // Пока открыта клавиатура, нижняя панель прячется, иначе iOS поднимает её над клавиатурой
 const typing = (el) => el.matches?.('input:not([type=checkbox]),select,textarea');

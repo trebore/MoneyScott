@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Финансы</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
 :root{
   --bg:var(--tg-theme-bg-color,#1c1c1e); --bg2:var(--tg-theme-secondary-bg-color,#2c2c2e);
@@ -84,7 +84,12 @@ h4{margin:16px 0 6px;font-size:13px;color:var(--hint);font-weight:500}
 .nav-period b{font-weight:500;font-size:17px;text-transform:capitalize}
 .sum{text-align:center;margin:6px 0} .sum b{font-size:20px}
 .chart-box{position:relative;height:320px;margin:8px 0 4px}
-.chart-box.pie{height:270px}
+.chart-box.pie{height:230px;margin:0 0 8px}
+.card{background:var(--bg2);border-radius:18px;padding:14px;margin:8px 0;box-shadow:0 4px 18px rgba(0,0,0,.12)}
+.donut-c{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.donut-c b{font-size:20px;font-weight:600}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:1px}
+.bar.thin{height:3px;margin:5px 0 0}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:6px 0}
 .stats div{background:var(--bg2);border-radius:12px;padding:8px 6px;text-align:center;min-width:0}
 .stats b{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
