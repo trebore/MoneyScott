@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evalExpr, parseEntry, matchCat, matchAcc, addPeriod, rankCats, catByNote, putOp } from '../public/lib.js';
 import { sceneOf } from '../public/greet.js';
+import { CITIES, nextCity } from '../public/cities.js';
 
 const cats = [
   { id: 1, name: 'Продукты' }, { id: 2, name: 'Корм питомца' }, { id: 3, name: 'Мелочи OZON' }, { id: 4, name: 'Обеды' },
@@ -86,6 +87,14 @@ test('счёт', () => {
 
 test('сцена приветствия по часам', () => {
   assert.deepEqual([0, 4, 5, 8, 12, 17, 20, 23].map(sceneOf), ['night', 'night', 'dawn', 'morning', 'day', 'sunset', 'evening', 'night']);
+});
+
+test('города: за круг показываются все, подряд не повторяются', () => {
+  const all = Object.keys(CITIES), shown = [];
+  let seen = ['удалённый город'];
+  for (let i = 0; i < 200; i++) { seen = nextCity(seen); shown.push(seen.at(-1)); }
+  assert.deepEqual(shown.slice(0, all.length).sort(), [...all].sort());
+  assert.ok(shown.every((c, i) => c !== shown[i - 1]));
 });
 
 test('сумма с недописанными копейками', () => assert.equal(evalExpr('5.'), 5));
