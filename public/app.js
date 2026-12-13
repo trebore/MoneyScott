@@ -1,5 +1,6 @@
 import { evalExpr, rankCats, addPeriod, putOp } from './lib.js';
-import { greet } from './greet.js';
+import { greet, fixedCity } from './greet.js';
+import { CITIES } from './cities.js';
 
 const tg = window.Telegram?.WebApp;
 tg?.ready(); tg?.expand();
@@ -578,7 +579,8 @@ function more() {
     <h4>Курсы ЦБ</h4>${used.map((c) => `<div class="op"><span>1 ${c}</span><span>${(D.rates[c] || 0).toFixed(c === 'KZT' ? 4 : 2)} ₽</span></div>`).join('')}
     <h4>Ввод в чате с ботом</h4>
     <p class="hint">«2552 продукты лапша» — расход с последнего счёта<br>«1000 бизнес кредит» — со счёта, начинающегося на «кредит»<br>«+1800 подработки» — доход<br>/balance — остатки, /today — за сегодня. Под записью есть «↩️ Отменить»</p>
-    <button class="op" data-a="nameForm"><b>👋 Имя профиля</b><span class="hint">${esc(D.user.name || 'не указано')} ›</span></button>`;
+    <button class="op" data-a="nameForm"><b>👋 Имя профиля</b><span class="hint">${esc(D.user.name || 'не указано')} ›</span></button>
+    ${D.user.name ? `<label class="op"><b>🏙 Город приветствия</b><select data-in="city" style="width:auto;background:var(--bg2);border:0;border-radius:8px;padding:6px"><option value="">Все по очереди</option>${Object.entries(CITIES).map(([c, [n]]) => `<option value="${c}" ${c === fixedCity() ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}`;
 }
 
 function catsPage() {
@@ -954,6 +956,7 @@ const IN = {
     try { localStorage.setItem(FS_KEY, on ? '1' : '0'); } catch {}
     on ? tg.requestFullscreen() : tg.exitFullscreen();
   },
+  city: (v) => { try { localStorage.setItem('city', v); } catch {} greet(D.user.name); },
   base: (v) => act(async () => { await call('settings', { base: v }); await load(); }),
 };
 document.addEventListener('click', (e) => {

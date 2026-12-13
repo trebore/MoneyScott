@@ -98,10 +98,13 @@ function draw(p, W, city) {
     ${ground}${c.front || ''}</svg>`;
 }
 
+// выбранный в «Ещё» город хранится на телефоне; пусто — города по очереди
+export const fixedCity = () => { try { const c = localStorage.getItem('city'); return Object.hasOwn(CITIES, c) ? c : ''; } catch { return ''; } };
+
 const SHOW = 2000; // мс: меньше не успеть прочитать; касание закрывает раньше
 
 // until — загрузка данных: заставка держится, пока она не закончится. Касание закрывает сразу.
-export function greet(name, until, now = new Date(), city) {
+export function greet(name, until, now = new Date(), city = fixedCity()) {
   if (!city) {
     let seen = [];
     try { seen = JSON.parse(localStorage.getItem('cities')) || []; } catch {}
