@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test src/",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "server": "node --env-file=.env src/server.js"
   }
 }

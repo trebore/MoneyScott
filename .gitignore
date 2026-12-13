@@ -3,6 +3,8 @@
 .dev.vars
 # личные финансовые данные — только локально
 *.csv
+*.db
+*.db-*
 import.sql
 Макеты/
 screen.jpg

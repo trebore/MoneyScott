@@ -1,33 +1,26 @@
 // Настоящий worker.js на SQLite в памяти; сеть заменена заглушкой
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import worker from './worker.js';
+import { d1, openDb, serve } from './server.js';
 
+const realFetch = globalThis.fetch; // setup() ставит заглушку
 const hm = (k, m) => createHmac('sha256', k).update(m).digest();
 const user = { auth_date: String(Math.floor(Date.now() / 1000)), user: '{"id":7}' };
 const INIT = new URLSearchParams({ ...user, hash: hm(hm('WebAppData', 'T'), `auth_date=${user.auth_date}\nuser=${user.user}`).toString('hex') }).toString();
 
 async function setup(net = async () => new Response('{"ok":true,"result":{"message_id":1}}')) {
-  const db = new DatabaseSync(':memory:');
-  db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+  const db = openDb(':memory:');
   db.exec("INSERT INTO rates VALUES ('RUB',1,''),('USD',80,'')");
-  const written = [];
-  const stmt = (sql, a = []) => ({
-    bind: (...b) => stmt(sql, b),
-    first: async () => db.prepare(sql).get(...a) ?? null,
-    all: async () => ({ results: db.prepare(sql).all(...a) }),
-    run: async () => { const n = Number(db.prepare(sql).run(...a).changes); written.push(n); return { meta: { changes: n } }; },
-  });
-  const env = { BOT_TOKEN: 'T', WEBHOOK_SECRET: 's', APP_URL: 'https://x/', DB: { prepare: (s) => stmt(s), batch: async (l) => { for (const x of l) await x.run(); } } };
+  const env = { BOT_TOKEN: 'T', WEBHOOK_SECRET: 's', APP_URL: 'https://x/', DB: d1(db) };
   globalThis.fetch = net;
   const post = (path, body, headers) => worker.fetch(new Request('http://x' + path, { method: 'POST', headers, body: JSON.stringify(body) }), env, { waitUntil() {} });
   const api = async (path, body) => { const r = await post('/api/' + path, body, { 'X-Init-Data': INIT }); return { status: r.status, ...(await r.json()) }; };
   const hook = (body) => post('/tg', body, { 'X-Telegram-Bot-Api-Secret-Token': 's' });
   await api('data', {});
   const count = (t) => db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
+  const written = () => db.prepare('SELECT total_changes() n').get().n; // строк изменено с открытия базы
   return { db, env, api, hook, count, written };
 }
 const row = (o) => ({ date: '2026-12-01', kind: 'exp', acc: 1, amt: 10000, cat: 1, note: '', ...o });
@@ -45,9 +38,9 @@ test('повтор той же записи не создаёт вторую', a
 test('сохранение не переписывает старые рублёвые операции, валютные фиксирует', async () => {
   const { db, api, written } = await setup();
   for (let i = 0; i < 20; i++) await api('save', { table: 'ops', row: row() });
-  written.length = 0;
+  const before = written();
   await api('save', { table: 'ops', row: row() });
-  assert.ok(Math.max(...written) <= 1, 'переписано строк: ' + Math.max(...written));
+  assert.equal(written() - before, 2); // сама операция и последний счёт пользователя
   db.exec("UPDATE accounts SET cur='USD' WHERE id=2");
   const { id } = await api('save', { table: 'ops', row: row({ acc: 2 }) });
   assert.equal(db.prepare('SELECT rub FROM ops WHERE id=?').get(id).rub, 800000);
@@ -92,4 +85,31 @@ test('бот: двойное нажатие на статью — одна за�
   const q = { callback_query: { id: '1', data: 'c:1', from: { id: 7 }, message: { message_id: 1, chat: { id: 7 } } } };
   await Promise.all([hook(q), hook(q)]);
   assert.equal(count('ops'), 1);
+});
+
+test('свой сервер: статика, вход, удаление, откат пачки', async () => {
+  const { env, db, api } = await setup();
+  globalThis.fetch = realFetch;
+  const srv = serve(env).listen(0, '127.0.0.1');
+  await new Promise((r) => srv.once('listening', r));
+  const u = `http://127.0.0.1:${srv.address().port}`;
+  const post = (path, body, headers) => fetch(u + path, { method: 'POST', body, headers });
+  try {
+    const page = await fetch(u + '/');
+    assert.match(page.headers.get('content-type'), /text\/html/);
+    assert.match(await page.text(), /id="nav"/);
+    assert.match((await fetch(u + '/app.js')).headers.get('content-type'), /javascript/);
+    for (const p of ['/../.env', '/%2e%2e/.env', '/.env', '/schema.sql', '/constructor']) assert.equal((await fetch(u + p)).status, 404, p);
+    assert.equal((await post('/api/data', '{}')).status, 401);
+    assert.equal((await post('/tg', '{}')).status, 403);
+    assert.equal((await post('/api/data', 'x'.repeat(1e6 + 1)).catch(() => ({ status: 413 }))).status, 413);
+    const d = await (await post('/api/data', '{}', { 'X-Init-Data': INIT })).json();
+    assert.equal(d.accounts.length, 2);
+  } finally { srv.close(); srv.closeAllConnections(); }
+  const { id } = await api('save', { table: 'cats', row: { name: 'Врем', kind: 'exp', icon: '•', archived: false } });
+  assert.equal((await api('del', { table: 'cats', id })).ok, true);
+  const n = () => db.prepare('SELECT COUNT(*) n FROM meta').get().n;
+  const put = env.DB.prepare('INSERT INTO meta(k,v) VALUES (?,?)');
+  await assert.rejects(env.DB.batch([put.bind('a', '1'), put.bind('a', '2')]));
+  assert.equal(n(), 0);
 });
