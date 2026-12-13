@@ -2,7 +2,7 @@
 
 // Считает "100+50*2" с приоритетом * и /. Скобок нет — в калькуляторе приложения их тоже нет.
 export function evalExpr(s) {
-  const t = s.replace(/\s+/g, '').replace(/,/g, '.').replace(/×/g, '*').replace(/÷/g, '/');
+  const t = s.replace(/\s+/g, '').replace(/,/g, '.').replace(/×/g, '*').replace(/÷/g, '/').replace(/\.$/, ''); // «5,» — ещё не дописанные копейки
   if (!/^\d+(\.\d+)?([-+*/]\d+(\.\d+)?)*$/.test(t)) return NaN;
   const nums = t.split(/[-+*/]/).map(Number), opsList = t.match(/[-+*/]/g) || [];
   const terms = [nums[0]], signs = [];

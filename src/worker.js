@@ -26,8 +26,15 @@ export default {
       if (url.pathname === '/tg' && req.method === 'POST') {
         if (req.headers.get('X-Telegram-Bot-Api-Secret-Token') !== env.WEBHOOK_SECRET) return new Response('no', { status: 403 });
         const upd = await req.json();
-        if (upd.message?.text) await onMessage(env, upd.message);
-        if (upd.callback_query) await onCallback(env, upd.callback_query);
+        // на ошибку всё равно отвечаем 200: иначе Telegram пришлёт то же сообщение снова и расход запишется дважды
+        try {
+          if (upd.message?.text) await onMessage(env, upd.message);
+          if (upd.callback_query) await onCallback(env, upd.callback_query);
+        } catch (e) {
+          console.log('bot', e.stack || e);
+          const chat = (upd.message || upd.callback_query?.message)?.chat.id;
+          await send(env, chat, '⚠️ Произошёл сбой. Проверьте в «📜 Сегодня», записалась ли операция: /today').catch(() => {});
+        }
         return new Response('ok');
       }
       if (url.pathname.startsWith('/api/') && req.method === 'POST') return await api(req, env, url.pathname.slice(5), ctx);
@@ -91,7 +98,7 @@ export const activeAccounts = async (env, uid) =>
   (await env.DB.prepare('SELECT * FROM accounts WHERE uid=? AND archived=0 ORDER BY sort, id').bind(uid).all()).results;
 
 export const catsByUsage = async (env, uid, kind) => (await env.DB.prepare(
-  `SELECT c.*, (SELECT COUNT(*) FROM ops o WHERE o.cat=c.id AND o.date>=date('now','-90 day')) n
+  `SELECT c.*, (SELECT COUNT(*) FROM ops o WHERE o.uid=c.uid AND o.cat=c.id AND o.date>=date('now','-90 day')) n
    FROM cats c WHERE c.uid=? AND c.kind=? AND c.archived=0 ORDER BY n DESC, c.name`).bind(uid, kind).all()).results;
 
 export const BAL = `a.init
@@ -125,9 +132,10 @@ async function refreshRates(env) {
 }
 
 // Расход в валюте фиксируем в рублях по курсу ЦБ на момент записи (rates обновляется раз в час) — потом курс на отчёты не влияет.
-// Заполняет всё незаполненное; без курса (валюты нет у ЦБ) остаётся NULL и считается по текущему.
+// Заполняет всё незаполненное в валюте (рублёвые не трогаем: иначе каждая запись переписывала бы всю историю); без курса (валюты нет у ЦБ) остаётся NULL и считается по текущему.
 export const fixRub = (env) => env.DB.prepare(`UPDATE ops SET rub=(SELECT ROUND(ops.amt*r.rub) FROM accounts a JOIN rates r ON r.cur=a.cur
-  WHERE a.id=ops.acc AND a.cur<>'RUB') WHERE rub IS NULL AND kind='exp'`).run();
+  WHERE a.id=ops.acc) WHERE rub IS NULL AND kind='exp'
+  AND acc IN (SELECT a.id FROM accounts a JOIN rates r ON r.cur=a.cur WHERE a.cur<>'RUB')`).run();
 
 // ---------- Котировки (Yahoo Finance, без ключа) ----------
 // shortcut: неофициальный эндпоинт Yahoo; если начнёт отвечать 429/403 с Cloudflare — перейти на ключевой API (Twelve Data/EODHD)
@@ -223,7 +231,7 @@ export async function holdingsByAcc(env, uid) {
 // ---------- Автоплатежи ----------
 async function runRecur(env) {
   const { results } = await env.DB.prepare('SELECT r.*, u.tz FROM recur r JOIN users u ON u.id=r.uid').all();
-  for (const r of results) {
+  for (const r of results) try {
     const today = localDate(r.tz);
     let next = r.next, last = r.last, n = 0;
     const stmts = [];
@@ -237,7 +245,7 @@ async function runRecur(env) {
       stmts.push(env.DB.prepare('UPDATE recur SET next=?, last=? WHERE id=?').bind(next, last, r.id));
       await env.DB.batch(stmts);
     }
-  }
+  } catch (e) { console.log('recur', r.id, e); } // один битый платёж не должен останавливать остальные
 }
 
 // Напоминание за день до списания, с 10:00 по времени пользователя, один раз на каждую дату.
@@ -284,7 +292,8 @@ const V = {
   id: (v) => V.pos(v),
   idn: (v) => (v == null ? null : V.pos(v)),
   b: (v) => (v ? 1 : 0),
-  date: (v) => { if (!/^\d{4}-\d\d-\d\d$/.test(v)) throw bad('дата'); return v; },
+  date: (v) => { if (!/^\d{4}-\d\d-\d\d$/.test(v) || !new Date(v + 'T00:00:00Z').toJSON()?.startsWith(v)) throw bad('дата'); return v; },
+  every: (v) => { if (V.pos(v) > 3650) throw bad('период: не больше 3650'); return v; },
   daten: (v) => (v ? V.date(v) : null),
   sym: (v) => { v = String(v).trim().toUpperCase(); if (!/^[A-Z0-9.\-^=]{1,20}$/.test(v)) throw bad('тикер'); return v; },
   qty: (v) => { if (typeof v !== 'number' || !(v > 0) || v > 1e9) throw bad('количество должно быть > 0'); return v; },
@@ -297,8 +306,8 @@ const OPF = { date: 'date', kind: 'kind', acc: 'id', amt: 'pos', cat: 'idn', to_
 const COLS = {
   accounts: { name: 's', cur: 'cur', note: 's', init: 'i', archived: 'b', sort: 'i', in_total: 'b' },
   cats: { name: 's', kind: 'ckind', icon: 's', archived: 'b' },
-  ops: OPF,
-  recur: { ...OPF, date: undefined, every: 'pos', unit: 'unit', next: 'date', remind: 'b' },
+  ops: { ...OPF, created: 'pos' }, // created задаёт приложение: по нему узнаём повтор той же записи
+  recur: { ...OPF, date: undefined, every: 'every', unit: 'unit', next: 'date', remind: 'b' },
   budgets: { cat: 'id', amt: 'pos', cur: 'cur' },
   goals: { name: 's', accs: 'ids', target: 'pos', cur: 'cur', deadline: 'daten' },
   holdings: { acc: 'id', symbol: 'sym', qty: 'qty', avg: 'posn' },
@@ -345,9 +354,9 @@ async function api(req, env, path, ctx) {
     const row = {};
     for (const [k, t] of Object.entries(cols)) if (t && k in body.row) row[k] = V[t](body.row[k]);
     // ссылки только на свои счета и статьи
-    for (const [k, table] of [['acc', 'accounts'], ['to_acc', 'accounts'], ['cat', 'cats']]) {
+    await Promise.all([['acc', 'accounts'], ['to_acc', 'accounts'], ['cat', 'cats']].map(async ([k, table]) => {
       if (row[k] != null && !(await env.DB.prepare(`SELECT id FROM ${table} WHERE id=? AND uid=?`).bind(row[k], uid).first())) throw bad('чужая ссылка');
-    }
+    }));
     if (row.accs) {
       const ids = [...new Set(row.accs.split(',').map(Number))];
       const n = (await env.DB.prepare(`SELECT COUNT(*) n FROM accounts WHERE uid=? AND id IN (${ids.map(() => '?').join(',')})`).bind(uid, ...ids).first()).n;
@@ -363,7 +372,7 @@ async function api(req, env, path, ctx) {
       const k = row.kind ?? body.row.kind;
       if (k === 'tr' && (!row.to_acc || !row.to_amt || row.to_acc === row.acc)) throw bad('перевод: нужен другой счёт и сумма');
       if (k !== 'tr' && !row.cat) throw bad('нужна статья');
-      if (k !== 'tr') { row.to_acc = null; row.to_amt = null; }
+      if (k !== 'tr') { row.to_acc = null; row.to_amt = null; } else row.cat = null;
     }
     // сменили валюту счёта — рублёвые суммы его операций больше не верны
     if (body.table === 'accounts' && body.row.id && row.cur) await env.DB.prepare(
@@ -379,13 +388,17 @@ async function api(req, env, path, ctx) {
         .bind(...keys.map((k) => row[k]), id, uid).run();
       if (!r.meta.changes) return json({ error: 'не найдено' }, 404);
     } else {
-      if (body.table === 'ops') { keys.push('created'); row.created = Date.now(); }
-      id = (await env.DB.prepare(`INSERT INTO ${body.table}(uid,${keys.join(',')}) VALUES (?${',?'.repeat(keys.length)}) RETURNING id`)
-        .bind(uid, ...keys.map((k) => row[k])).first()).id;
+      const once = body.table === 'ops' && row.created;
+      if (body.table === 'ops' && !once) { keys.push('created'); row.created = Date.now(); }
+      // приложение повторяет запись при обрыве связи — второй раз с тем же created не вставляем
+      const vals = [uid, ...keys.map((k) => row[k])], same = [uid, row.created];
+      const ins = await env.DB.prepare(`INSERT INTO ${body.table}(uid,${keys.join(',')}) SELECT ?${',?'.repeat(keys.length)}
+        ${once ? 'WHERE NOT EXISTS (SELECT 1 FROM ops WHERE uid=? AND created=?)' : ''} RETURNING id`).bind(...vals, ...(once ? same : [])).first();
+      id = (ins || await env.DB.prepare('SELECT id FROM ops WHERE uid=? AND created=?').bind(...same).first()).id;
     }
-    if (body.table === 'ops') await fixRub(env);
     if (body.table === 'accounts' && row.cur) await fixRub(env);
-    if (body.table === 'ops') await env.DB.prepare('UPDATE users SET last_acc=? WHERE id=?').bind(row.acc ?? user.last_acc, uid).run();
+    if (body.table === 'ops') await Promise.all([fixRub(env),
+      env.DB.prepare('UPDATE users SET last_acc=? WHERE id=?').bind(row.acc ?? user.last_acc, uid).run()]);
     return json({ id });
   }
 

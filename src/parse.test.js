@@ -83,6 +83,8 @@ test('счёт', () => {
   assert.equal(matchAcc('хлеб', accs), null);
 });
 
+test('сумма с недописанными копейками', () => assert.equal(evalExpr('5.'), 5));
+
 test('новая операция встаёт на место, правка не создаёт дубль', () => {
   const ops = [{ id: 5, date: '2026-12-02' }, { id: 3, date: '2026-12-01' }];
   assert.deepEqual(putOp(ops, { id: 6, date: '2026-12-01' }).map((o) => o.id), [5, 6, 3]);

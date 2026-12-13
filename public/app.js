@@ -42,10 +42,10 @@ const st = {
 };
 
 // ---------- сервер ----------
-async function call(path, body = {}) {
+async function call(path, body = {}, opts) {
   const r = await fetch('/api/' + path, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'X-Init-Data': tg?.initData || '' }, body: JSON.stringify(body),
-  });
+    method: 'POST', headers: { 'content-type': 'application/json', 'X-Init-Data': tg?.initData || '' }, body: JSON.stringify(body), ...opts,
+  }).catch(() => { throw Object.assign(new Error('Нет связи с сервером'), { net: true }); });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error === 'auth' ? 'Откройте приложение из Telegram' : d.error || 'Ошибка ' + r.status);
   return d;
@@ -68,23 +68,47 @@ async function once(fn) {
   document.body.classList.toggle('busy', busy = true);
   try { return await fn(); } finally { document.body.classList.toggle('busy', busy = false); }
 }
-function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1500); }
+let toastT;
+function toast(m, undo) {
+  const t = $('#toast');
+  t.textContent = m;
+  if (undo) {
+    const b = document.createElement('button');
+    b.textContent = 'Отменить';
+    b.onclick = () => { t.classList.remove('show'); haptic('tap'); undo(); };
+    t.append(b);
+  }
+  t.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('show'), undo ? 4000 : 1500);
+}
 
-let seq = 0, loadedAt = 0, raw = ''; // raw — последний ответ сервера, чтобы не перерисовывать экран без изменений
+let seq = 0, loading = 0, loadedAt = 0, raw = ''; // raw — последний ответ сервера, чтобы не перерисовывать экран без изменений
 // quiet — фоновое обновление: не мешает вводу текста и не трогает экран, если ничего не изменилось
 async function load(quiet) {
   const n = ++seq;
   loadedAt = Date.now();
-  const d = await call('data', { tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  loading++;
+  const d = await call('data', { tz: Intl.DateTimeFormat().resolvedOptions().timeZone }).finally(() => loading--);
   if (n !== seq) return; // уже запрошены данные новее — опоздавший ответ затёр бы их
   const s = today() + JSON.stringify(d);
   if (quiet && s === raw) return;
   raw = s;
   D = d;
+  for (const o of pending.values()) D.ops = putOp(D.ops, o);
   derive();
   if (quiet && document.activeElement?.matches('#main input')) raw = ''; // экран перерисует следующее обновление
+  else if (quiet) paint();
   else render();
 }
+// Фоновая перерисовка ждёт, пока палец поднимут: иначе кнопка подменяется под пальцем и нажатие теряется
+let down = false, lift;
+for (const t of ['pointerdown', 'pointerup', 'pointercancel']) document.addEventListener(t, () => {
+  clearTimeout(lift);
+  if (t === 'pointerdown') down = true; else lift = setTimeout(() => { down = false; }, 60); // click приходит сразу после pointerup
+}, { passive: true });
+const paint = () => (down ? setTimeout(paint, 60) : render());
+
 // Операции могли добавить в чате с ботом или автоплатежом, пока приложение было свёрнуто
 const refresh = () => { if (D && Date.now() - loadedAt > 2000) load(true).catch((e) => console.log('refresh', e)); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
@@ -92,11 +116,51 @@ tg?.onEvent?.('activated', refresh);
 
 // Показать изменённые операции сразу, не дожидаясь полной перезагрузки данных
 function setOps(ops) { D.ops = ops; raw = ''; derive(); render(); }
+// правка существующей операции
 async function saveOpRow(row) {
   const { id } = await call('save', { table: 'ops', row });
   const old = D.ops.find((o) => o.id === id);
   const rub = old && old.amt === row.amt && old.acc === row.acc ? old.rub : null; // как на сервере: новая сумма — новый курс
   setOps(putOp(D.ops, { ...old, ...row, id, rub }));
+}
+
+// Новая операция видна сразу, запись на сервер идёт в фоне. Ключ created — время нажатия: по нему сервер
+// узнаёт повтор, поэтому при обрыве связи запись можно безопасно отправить ещё раз.
+const pending = new Map(); // ключ → операция, ещё не подтверждённая сервером
+let lastKey = 0;
+function record(row, msg) {
+  const sig = JSON.stringify(row), draft = pick(st, ['expr', 'note', 'date', 'toAmt']);
+  const key = st.failed?.sig === sig ? st.failed.key : Math.max(Date.now(), lastKey + 1);
+  lastKey = key; st.failed = null;
+  const op = { ...row, id: key, created: key, rub: null };
+  pending.set(key, op);
+  Object.assign(st, { allCats: false, newCat: null, expr: '', note: '', date: '', toAmt: '' });
+  setOps(putOp(D.ops, op));
+  const restore = () => { if (!st.expr && !st.note && st.kind === row.kind) Object.assign(st, draft); };
+  const send = () => call('save', { table: 'ops', row: { ...row, created: key } }, { keepalive: true, signal: AbortSignal.timeout?.(15000) }); // keepalive — дойдёт, даже если приложение закрыли
+  const drop = (id) => D.ops.filter((o) => o.id !== id);
+  const done = send()
+    .catch((e) => { if (!e.net) throw e; return new Promise((r) => setTimeout(r, 1500)).then(send); })
+    .then(({ id }) => {
+      pending.delete(key);
+      D.ops = putOp(drop(key), { ...op, id }); raw = ''; derive(); paint();
+      if (loading) load(true).catch((e) => console.log('refresh', e)); // ответ, запрошенный до записи, её не содержит
+      return id;
+    })
+    .catch((e) => {
+      pending.delete(key);
+      restore(); st.failed = { sig, key };
+      setOps(drop(key)); haptic('error');
+      load(true).catch((e) => console.log('refresh', e));
+      say(`Не записано: ${e.message}. Попробуйте ещё раз — дубля не будет.`);
+    });
+  haptic('success');
+  toast(msg, () => act(async () => {
+    const id = await done;
+    if (!id) return;
+    await call('del', { table: 'ops', id });
+    restore(); setOps(drop(id)); toast('Отменено');
+  }));
 }
 
 // Остатки, частоты и история — из D.ops; можно вызывать повторно
@@ -165,7 +229,7 @@ function opRow(o) {
   const title = o.kind === 'tr' ? `${esc(a.name)} → ${esc(t?.name)}` : `${esc(c?.icon)} ${esc(c?.name)}`;
   const sub = o.kind === 'tr' ? (t && t.cur !== a.cur ? `зачислено ${fmt(o.to_amt, t.cur)}` : '') : esc(a.name);
   const sign = { inc: '+', exp: '−', tr: '' }[o.kind];
-  return `<button class="op" data-a="editOp" data-v="${o.id}"><div><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}${o.note ? `<em>${esc(o.note)}</em>` : ''}</div><span class="${o.kind}">${sign}${fmt(o.amt, a.cur)}</span></button>`;
+  return `<button class="op${pending.has(o.id) ? ' wait' : ''}" data-a="editOp" data-v="${o.id}"><div><b>${title}</b>${sub ? `<small>${sub}</small>` : ''}${o.note ? `<em>${esc(o.note)}</em>` : ''}</div><span class="${o.kind}">${pending.has(o.id) ? '⏳ ' : ''}${sign}${fmt(o.amt, a.cur)}</span></button>`;
 }
 function groups(list) {
   const by = new Map();
@@ -189,7 +253,7 @@ function entry() {
   const chipAccs = k === 'tr' ? [...accsOf(k), ...D.accounts.filter((a) => a.archived && nonEmpty(a))] : accsOf(k);
   const chips = chipAccs.map((a) => `<button class="chip ${a.id === st.acc ? 'on' : ''}" data-a="acc" data-v="${a.id}"><b>${a.archived ? '🗄 ' : ''}${esc(a.name)}</b><small>${fmt(a.cash, a.cur)}</small></button>`).join('');
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫']
-    .map((x) => `<button class="${/\d/.test(x) ? '' : 'fn'}" data-a="key" data-v="${x}">${x === '.' ? ',' : x === '⌫' ? DEL : x}</button>`).join('');
+    .map((x) => `<button class="${/\d/.test(x) ? '' : 'fn'}" data-a="key" data-v="${x}"${x === '⌫' ? ' aria-label="Стереть"' : ''}>${x === '.' ? ',' : x === '⌫' ? DEL : x}</button>`).join('');
   let bottom;
   if (k === 'tr') {
     const to = D.A[st.to], diff = acc && to && to.cur !== acc.cur;
@@ -234,7 +298,6 @@ function key(x) {
   updCats();
 }
 const amount = () => { const v = evalExpr(st.expr || ''); if (!(v > 0)) throw new Error('Введите сумму'); return Math.round(v * 100); };
-function saved(msg) { st.allCats = false; st.newCat = null; st.expr = ''; st.note = ''; st.date = ''; st.toAmt = ''; haptic('success'); toast(msg); render(); load(true).catch((e) => console.log('refresh', e)); }
 
 // ----- Счета -----
 function accounts() {
@@ -314,7 +377,7 @@ function repCatsSheet() {
   sheetList('Статьи в отчёте', '<div class="row"><button class="more" data-a="repCatsAll" data-v="1">Выбрать все</button><button class="more" data-a="repCatsAll" data-v="">Снять все</button></div>' +
     cats.map((c) => `<label class="check"><input type="checkbox" data-in="repCat" value="${c.id}" ${hide.has(c.id) ? '' : 'checked'}> ${c.archived ? '🗄 ' : ''}${esc(c.icon)} ${esc(c.name)}</label>`).join(''));
 }
-const periodNav = (title, a) => `<div class="nav-period"><button data-a="${a}" data-v="-1">‹</button><b>${title}</b><button data-a="${a}" data-v="1">›</button></div>`;
+const periodNav = (title, a) => `<div class="nav-period"><button data-a="${a}" data-v="-1" aria-label="Предыдущий период">‹</button><b>${title}</b><button data-a="${a}" data-v="1" aria-label="Следующий период">›</button></div>`;
 
 function reports() {
   const r = st.rep;
@@ -367,11 +430,13 @@ function budgetView() {
     (D.budgets.length ? `<div class="sum">Лимиты: <b>${fmt(ts, D.user.base)}</b> из ${fmt(tl, D.user.base)}</div>${rows}` : '<h4 style="text-align:center">Бюджетов пока нет — лимит на статью в месяц</h4>') +
     '<button class="big" data-a="newBudget">+ Бюджет на статью</button>';
 }
+// архивная статья остаётся в списке правки, иначе при сохранении молча подставится другая
+const withCur = (list, c) => (c && !list.includes(c) ? [c, ...list] : list);
 function budgetForm(b) {
   const isNew = !b;
   b = b || { cat: catsOf('exp')[0]?.id, amt: null, cur: D.user.base };
   form(isNew ? 'Новый бюджет' : 'Бюджет', [
-    { k: 'cat', label: 'Статья', type: 'select', opts: catsOf('exp').map((c) => [c.id, `${c.icon} ${c.name}`]) },
+    { k: 'cat', label: 'Статья', type: 'select', opts: withCur(catsOf('exp'), D.C[b.cat]).map((c) => [c.id, `${c.icon} ${c.name}`]) },
     { k: 'amt', label: 'Лимит в месяц', type: 'money' },
     { k: 'cur', label: 'Валюта', type: 'select', opts: curOpts() },
   ], b, (v) => call('save', { table: 'budgets', row: { id: b.id, ...pick(v, ['cat', 'amt', 'cur']) } }), isNew ? null : () => call('del', { table: 'budgets', id: b.id }));
@@ -511,7 +576,7 @@ function more() {
     <button class="op" data-a="export"><b>📤 Выгрузить всё в CSV (придёт в чат)</b><span>›</span></button>
     <h4>Курсы ЦБ</h4>${used.map((c) => `<div class="op"><span>1 ${c}</span><span>${(D.rates[c] || 0).toFixed(c === 'KZT' ? 4 : 2)} ₽</span></div>`).join('')}
     <h4>Ввод в чате с ботом</h4>
-    <p class="hint">«2552 продукты лапша» — расход с последнего счёта<br>«1000 бизнес кредит» — со счёта, начинающегося на «кредит»<br>«+1800 подработки» — доход<br>/balance — остатки, /today — за сегодня, /undo — удалить последнюю</p>`;
+    <p class="hint">«2552 продукты лапша» — расход с последнего счёта<br>«1000 бизнес кредит» — со счёта, начинающегося на «кредит»<br>«+1800 подработки» — доход<br>/balance — остатки, /today — за сегодня. Под записью есть «↩️ Отменить»</p>`;
 }
 
 function catsPage() {
@@ -636,12 +701,12 @@ function goalForm(g) {
 function recurForm(r) {
   const isNew = !r;
   r = r || { kind: 'exp', acc: st.acc, amt: null, cat: null, to_acc: null, to_amt: null, note: '', every: 1, unit: 'm', next: today(), remind: 1 };
-  const accOpts = D.accounts.filter((a) => !a.archived).map((a) => [a.id, `${a.name} (${a.cur})`]);
+  const accOpts = D.accounts.filter((a) => !a.archived || a.id === r.acc || a.id === r.to_acc).map((a) => [a.id, `${a.name} (${a.cur})`]);
   form(isNew ? 'Новый автоплатёж' : 'Автоплатёж', [
     { k: 'kind', label: 'Тип', type: 'select', opts: Object.entries(KIND) },
     { k: 'acc', label: 'Счёт', type: 'select', opts: accOpts },
     { k: 'amt', label: 'Сумма', type: 'money' },
-    { k: 'cat', label: 'Статья', type: 'select', opts: (v) => catsOf(v.kind).map((c) => [c.id, `${c.icon} ${c.name}`]), show: (v) => v.kind !== 'tr' },
+    { k: 'cat', label: 'Статья', type: 'select', opts: (v) => withCur(catsOf(v.kind), r.kind === v.kind && D.C[r.cat]).map((c) => [c.id, `${c.icon} ${c.name}`]), show: (v) => v.kind !== 'tr' },
     { k: 'to_acc', label: 'На счёт', type: 'select', opts: accOpts, show: (v) => v.kind === 'tr' },
     { k: 'to_amt', label: 'Зачислить (пусто — та же сумма)', type: 'money', optional: true, show: (v) => v.kind === 'tr' },
     { k: 'every', label: 'Повторять каждые', type: 'int' },
@@ -669,10 +734,10 @@ function field(f, v, all) {
   else if (f.type === 'signed') inp = `<input ${n} inputmode="text" value="${v == null ? '' : v / 100}">`;
   else if (f.type === 'accs') {
     const set = new Set(String(v || '').split(',').map(Number));
-    return `<label>${esc(f.label)}</label>` + counted().map((a) =>
+    return `<label>${esc(f.label)}</label>` + D.accounts.filter((a) => !a.archived || a.in_total || set.has(a.id)).map((a) =>
       `<label class="check"><input type="checkbox" name="accs" value="${a.id}" ${set.has(a.id) ? 'checked' : ''}> ${esc(a.name)} · ${fmt(a.bal, a.cur)}</label>`).join('');
   }
-  else if (f.type === 'emoji') inp = `<input ${n} value="${esc(v)}"><div class="emojis">${EMOJI.map((e) => `<span data-emoji="${e}">${e}</span>`).join('')}</div>`;
+  else if (f.type === 'emoji') inp = `<input ${n} value="${esc(v)}"><div class="emojis">${EMOJI.map((e) => `<button type="button" data-emoji="${e}" class="${e === v ? 'on' : ''}">${e}</button>`).join('')}</div>`;
   else if (f.type === 'date') inp = dateField(n, v || '', f.optional);
   else inp = `<input ${n} type="${f.type === 'int' ? 'number' : 'text'}" value="${esc(v)}">`;
   return `<label>${esc(f.label)}${inp}</label>`;
@@ -701,12 +766,12 @@ function form(title, fields, vals, onSave, onDel) {
     return v;
   };
   draw(vals);
-  $('#sheet').hidden = false;
+  $('#sheet').hidden = false; box.scrollTop = 0;
   backButton();
   box.onchange = (e) => { if ((e.target.tagName === 'SELECT' || e.target.type === 'checkbox') && fields.some((f) => f.show)) draw(read()); };
   box.onclick = (e) => {
     const em = e.target.closest('[data-emoji]');
-    if (em) { box.querySelector('[name="icon"]').value = em.dataset.emoji; return; }
+    if (em) { box.querySelector('[name="icon"]').value = em.dataset.emoji; haptic('select'); box.querySelectorAll('[data-emoji]').forEach((x) => x.classList.toggle('on', x === em)); return; }
     const b = e.target.closest('[data-f]');
     if (!b) return;
     if (b.dataset.f === 'close') return closeSheet();
@@ -794,11 +859,15 @@ const A = {
   acc: (v) => { st.acc = +v; if (st.to === st.acc) st.to = null; render(); },
   key,
   allCats: () => { st.allCats = !st.allCats; updCats(); },
-  saveOp: (cid) => act(() => once(async () => {
-    await saveOpRow({ date: st.date || today(), kind: st.kind, acc: st.acc, amt: amount(), cat: +cid, note: st.note });
-    saved(`${D.C[cid].icon} ${D.C[cid].name} записано`);
-  })),
-  saveTr: () => act(() => once(async () => {
+  saveOp: (cid) => {
+    if (!(evalExpr(st.expr) > 0)) { // второе касание сразу после записи — не ошибка
+      if (Date.now() - lastKey > 700) { haptic('error'); toast('Сначала введите сумму'); }
+      return;
+    }
+    const c = D.C[cid], amt = amount();
+    record({ date: st.date || today(), kind: st.kind, acc: st.acc, amt, cat: +cid, note: st.note }, `${c.icon} ${c.name} · ${fmt(amt, D.A[st.acc].cur)}`);
+  },
+  saveTr: () => act(async () => {
     const amt = amount(), from = D.A[st.acc], to = D.A[st.to];
     if (!to) throw new Error('Выберите счёт зачисления');
     let toAmt = amt;
@@ -806,10 +875,9 @@ const A = {
       toAmt = st.toAmt.trim() ? Math.round(evalExpr(st.toAmt) * 100) : Math.round(conv(amt, from.cur, to.cur));
       if (!(toAmt > 0)) throw new Error('Неверная сумма зачисления');
     }
-    await saveOpRow({ date: st.date || today(), kind: 'tr', acc: st.acc, amt, to_acc: st.to, to_amt: toAmt, note: st.note });
-    saved('Перевод записан');
-  })),
-  editOp: (id) => opForm(D.ops.find((o) => o.id === +id)),
+    record({ date: st.date || today(), kind: 'tr', acc: st.acc, amt, to_acc: st.to, to_amt: toAmt, note: st.note }, `🔁 Перевод · ${fmt(amt, from.cur)}`);
+  }),
+  editOp: (id) => { const o = D.ops.find((o) => o.id === +id); !o || pending.has(o.id) ? toast('Ещё сохраняется…') : opForm(o); },
   editAcc: (id) => accForm(D.A[id]),
   newAcc: () => accForm(null),
   arch: () => { st.showArch = !st.showArch; render(); },
@@ -842,6 +910,7 @@ const A = {
     const what = r.chart === 'cat' ? `${D.C[r.cat]?.icon} ${D.C[r.cat]?.name}` : { exp: 'Расходы', inc: 'Доходы', net: 'Доходы и расходы' }[r.chart];
     sheetList(`${what} · ${monthName(m, true)}`, `<div class="sum"><b class="${tot < 0 ? 'exp' : 'inc'}">${fmt(Math.abs(tot), D.user.base)}</b><small>${list.length} операций</small></div>${groups(list)}`);
   },
+  retry: () => { $('#main').innerHTML = '<p class="hint">Загрузка…</p>'; start(); },
   closeSheet,
   newBudget: () => budgetForm(null),
   editBudget: (id) => budgetForm(D.budgets.find((b) => b.id === +id)),
@@ -865,8 +934,7 @@ const A = {
 // какой отклик даёт кнопка data-a; кого нет в списке — без вибрации
 const HAP = {
   select: 'tab go goTr kind acc key allCats arch feedF repView repMode repOff budOff repKind repCats repCatsAll chartT chartN',
-  tap: 'refreshPrices export',
-  press: 'saveOp saveTr',
+  tap: 'refreshPrices export', // у записи операции свой отклик — в record()
 };
 const HAP_OF = Object.fromEntries(Object.entries(HAP).flatMap(([t, l]) => l.split(' ').map((a) => [a, t])));
 const IN = {
@@ -905,4 +973,7 @@ const typing = (el) => el.matches?.('input:not([type=checkbox]),select,textarea'
 document.addEventListener('focusin', (e) => { if (typing(e.target)) document.body.classList.add('kb'); });
 document.addEventListener('focusout', () => document.body.classList.remove('kb'));
 
-load().catch((e) => { $('#main').innerHTML = `<p class="hint">${esc(e.message)}</p>`; });
+const start = () => load().catch((e) => { $('#main').innerHTML = `<p class="hint">${esc(e.message)}</p><button class="big" data-a="retry">Повторить</button>`; });
+// графики грузятся отдельно и не задерживают запуск; пришли позже открытия отчёта — дорисовать
+$('#chartjs')?.addEventListener('load', () => { if (D && st.tab === 'reports') render(); });
+start();

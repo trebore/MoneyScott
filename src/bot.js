@@ -59,8 +59,8 @@ export async function onMessage(env, msg) {
   else if (/^\/balance/.test(text)) reset(ui, 'accs');
   else if (/^\/today/.test(text)) reset(ui, 'today');
   else await onText(env, uid, user, ui, text);
-  await show(env, chat, ui, await screen(env, uid, user, ui), true);
-  await store(env, uid, ui);
+  // состояние сохраняем и при сбое Telegram: иначе осталась бы набранная сумма уже записанной операции
+  try { await show(env, chat, ui, await screen(env, uid, user, ui), true); } finally { await store(env, uid, ui); }
 }
 
 export async function onCallback(env, q) {
@@ -74,10 +74,14 @@ export async function onCallback(env, q) {
   }
   ui.flash = '';
   const [c, a, x] = (q.data || '').split(':');
+  // двойное нажатие приходит двумя запросами сразу: записывает тот, кто первым пометил состояние (пробел не портит JSON)
+  if (c === 'c' || c === 'tr') {
+    const r = await env.DB.prepare("UPDATE users SET ui=ui||' ' WHERE id=? AND ui=?").bind(uid, user.ui).run();
+    if (!r.meta.changes) return;
+  }
   delete ui.last; // «Отменить» живёт до следующего действия
   await action(env, uid, user, ui, c, a, x);
-  await show(env, chat, ui, await screen(env, uid, user, ui));
-  await store(env, uid, ui);
+  try { await show(env, chat, ui, await screen(env, uid, user, ui)); } finally { await store(env, uid, ui); }
 }
 
 async function onText(env, uid, user, ui, text) {
