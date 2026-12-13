@@ -38,7 +38,7 @@ let D, chart;
 const st = {
   tab: 'entry', kind: 'exp', expr: '', acc: null, to: null, toAmt: '', date: '', note: '', showArch: false,
   feed: { q: '', f: 'all', limit: 150 },
-  rep: { view: 'report', mode: 'month', off: 0, boff: 0, kind: 'exp', acc: 0, chart: 'exp', months: 12, cat: null },
+  rep: { view: 'report', mode: 'month', off: 0, boff: 0, kind: 'exp', acc: 0, chart: 'exp', months: 12, cat: null, hide: new Set() }, // hide — статьи, снятые галочкой; до перезапуска
 };
 
 // ---------- сервер ----------
@@ -307,6 +307,13 @@ function range(mode, off) {
   const y = n.getFullYear() + off;
   return [`${y}-01-01`, `${y}-12-31`, `${y} год`];
 }
+// статьи для галочек в отчёте: действующие и архивные, по которым есть операции
+const repCats = () => [...catsOf(st.rep.kind), ...D.cats.filter((c) => c.kind === st.rep.kind && c.archived && D.useAll[c.id])];
+function repCatsSheet() {
+  const cats = repCats(), { hide } = st.rep;
+  sheetList('Статьи в отчёте', '<div class="row"><button class="more" data-a="repCatsAll" data-v="1">Выбрать все</button><button class="more" data-a="repCatsAll" data-v="">Снять все</button></div>' +
+    cats.map((c) => `<label class="check"><input type="checkbox" data-in="repCat" value="${c.id}" ${hide.has(c.id) ? '' : 'checked'}> ${c.archived ? '🗄 ' : ''}${esc(c.icon)} ${esc(c.name)}</label>`).join(''));
+}
 const periodNav = (title, a) => `<div class="nav-period"><button data-a="${a}" data-v="-1">‹</button><b>${title}</b><button data-a="${a}" data-v="1">›</button></div>`;
 
 function reports() {
@@ -316,7 +323,8 @@ function reports() {
   if (r.view === 'charts') return top + chartsView();
 
   const [from, to, title] = range(r.mode, r.off);
-  const list = D.ops.filter((o) => o.kind === r.kind && o.date >= from && o.date <= to && (!r.acc || o.acc === r.acc));
+  const list = D.ops.filter((o) => o.kind === r.kind && o.date >= from && o.date <= to && (!r.acc || o.acc === r.acc) && !r.hide.has(o.cat));
+  const cats = repCats(), on = cats.filter((c) => !r.hide.has(c.id)).length, some = on < cats.length;
   const by = {};
   let total = 0;
   for (const o of list) { const v = inBase(o); by[o.cat] = (by[o.cat] || 0) + v; total += v; }
@@ -331,12 +339,13 @@ function reports() {
   }).join('');
   const accOpts = `<option value="0">Все счета</option>` + D.accounts.map((a) => `<option value="${a.id}" ${a.id === r.acc ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
   return top + seg('repMode', [['day', 'День'], ['month', 'Месяц'], ['year', 'Год']], r.mode) + periodNav(title, 'repOff') +
-    `<div class="row"><select class="search" data-in="repAcc">${accOpts}</select></div>` +
+    `<div class="row"><select class="search" data-in="repAcc">${accOpts}</select>
+      <button class="search" data-a="repCats">Статьи: ${some ? `${on} из ${cats.length}` : 'все'} ▾</button></div>` +
     seg('repKind', [['exp', 'Расходы'], ['inc', 'Доходы']], r.kind) +
-    `<div class="sum">${r.kind === 'exp' ? 'Всего потрачено' : 'Всего получено'}: <b class="${r.kind}">${fmt(total, D.user.base)}</b>
+    `<div class="sum">${r.kind === 'exp' ? 'Всего потрачено' : 'Всего получено'}${some ? ' по выбранным статьям' : ''}: <b class="${r.kind}">${fmt(total, D.user.base)}</b>
       ${r.mode !== 'day' ? `<small>в среднем ${fmt(total / days, D.user.base)} в день</small>` : ''}</div>
     ${D.pie.length ? `<div class="card"><div class="chart-box pie"><canvas id="chart"></canvas>
-      <div class="donut-c"><b>${money(total / 100)}</b><small>${r.kind === 'exp' ? 'потрачено' : 'получено'}</small></div></div>${rows}</div>` : '<h4 style="text-align:center">Нет операций</h4>'}`;
+      <div class="donut-c"><b>${money(total / 100)}</b><small>${r.kind === 'exp' ? 'потрачено' : 'получено'}</small></div></div>${rows}</div>` : `<h4 style="text-align:center">${on ? 'Нет операций' : 'Статьи не выбраны'}</h4>`}`;
 }
 
 function budgetView() {
@@ -811,6 +820,11 @@ const A = {
   repOff: (v) => { st.rep.off += +v; render(); },
   budOff: (v) => { st.rep.boff += +v; render(); },
   repKind: (v) => { st.rep.kind = v; render(); },
+  repCats: repCatsSheet,
+  repCatsAll: (all) => {
+    for (const c of repCats()) all ? st.rep.hide.delete(c.id) : st.rep.hide.add(c.id);
+    render(); repCatsSheet();
+  },
   chartT: (v) => { st.rep.chart = v; render(); },
   catOps: (cid) => {
     const r = st.rep, [from, to, title] = range(r.mode, r.off);
@@ -850,7 +864,7 @@ const A = {
 };
 // какой отклик даёт кнопка data-a; кого нет в списке — без вибрации
 const HAP = {
-  select: 'tab go goTr kind acc key allCats arch feedF repView repMode repOff budOff repKind chartT chartN',
+  select: 'tab go goTr kind acc key allCats arch feedF repView repMode repOff budOff repKind repCats repCatsAll chartT chartN',
   tap: 'refreshPrices export',
   press: 'saveOp saveTr',
 };
@@ -862,6 +876,7 @@ const IN = {
   to: (v) => { st.to = +v || null; st.toAmt = ''; render(); },
   q: (v) => { st.feed.q = v; st.feed.limit = 150; $('#feedList').innerHTML = feedList(); },
   repAcc: (v) => { st.rep.acc = +v; render(); },
+  repCat: (v) => { const { hide } = st.rep; hide.delete(+v) || hide.add(+v); render(); },
   chartCat: (v) => { st.rep.cat = +v; render(); },
   fullscreen: () => {
     const on = !tg.isFullscreen;
