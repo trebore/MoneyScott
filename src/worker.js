@@ -20,7 +20,7 @@ const DEFAULT_CATS = [
 ];
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     try {
       if (url.pathname === '/tg' && req.method === 'POST') {
@@ -30,7 +30,7 @@ export default {
         if (upd.callback_query) await onCallback(env, upd.callback_query);
         return new Response('ok');
       }
-      if (url.pathname.startsWith('/api/') && req.method === 'POST') return await api(req, env, url.pathname.slice(5));
+      if (url.pathname.startsWith('/api/') && req.method === 'POST') return await api(req, env, url.pathname.slice(5), ctx);
       if (url.pathname === '/setup' && url.searchParams.get('key') === env.WEBHOOK_SECRET) return json(await setup(env, url.origin));
       return new Response('not found', { status: 404 });
     } catch (e) {
@@ -194,13 +194,16 @@ async function refreshQuotes(env, symbols, maxAge) {
 const weekend = () => [0, 6].includes(new Date().getUTCDay());
 
 // Бумаги пользователя с ценами. Обычно цены свежие после почасового обновления, и в Yahoo мы не ходим.
-async function userQuotes(env, uid, force) {
+// С ctx устаревшие цены обновляются в фоне: ответ не ждёт Yahoo (до 8 с), новые цены придут со следующей загрузкой.
+async function userQuotes(env, uid, force, ctx) {
   const holdings = (await env.DB.prepare('SELECT * FROM holdings WHERE uid=? ORDER BY id').bind(uid).all()).results;
   const syms = [...new Set(holdings.map((h) => h.symbol))];
   if (!syms.length) return { holdings, quotes: {}, failed: 0 };
   const ph = syms.map(() => '?').join(',');
   const read = async () => Object.fromEntries((await env.DB.prepare(`SELECT * FROM quotes WHERE symbol IN (${ph})`).bind(...syms).all()).results.map((q) => [q.symbol, q]));
-  const failed = await refreshQuotes(env, syms, force ? AGE.force : weekend() ? AGE.weekend : AGE.open);
+  const job = refreshQuotes(env, syms, force ? AGE.force : weekend() ? AGE.weekend : AGE.open);
+  if (ctx) ctx.waitUntil(job.catch((e) => console.log('quotes', e)));
+  const failed = ctx ? 0 : await job;
   return { holdings, quotes: await read(), failed };
 }
 
@@ -301,7 +304,7 @@ const COLS = {
   holdings: { acc: 'id', symbol: 'sym', qty: 'qty', avg: 'posn' },
 };
 
-async function api(req, env, path) {
+async function api(req, env, path, ctx) {
   const tgUser = await checkInit(req.headers.get('X-Init-Data') || '', env.BOT_TOKEN);
   if (!tgUser) return json({ error: 'auth' }, 401);
   const uid = tgUser.id;
@@ -322,7 +325,7 @@ async function api(req, env, path) {
       all('SELECT * FROM budgets WHERE uid=?'),
       all('SELECT * FROM goals WHERE uid=? ORDER BY id'),
     ]);
-    const { holdings, quotes } = await userQuotes(env, uid);
+    const { holdings, quotes } = await userQuotes(env, uid, false, ctx);
     return json({ user: { base: user.base, last_acc: user.last_acc }, accounts, cats, ops, recur, budgets, goals, holdings, quotes, rates: await getRates(env) });
   }
 

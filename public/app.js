@@ -1,4 +1,4 @@
-import { evalExpr, rankCats, addPeriod } from './lib.js';
+import { evalExpr, rankCats, addPeriod, putOp } from './lib.js';
 
 const tg = window.Telegram?.WebApp;
 tg?.ready(); tg?.expand();
@@ -61,10 +61,46 @@ const haptic = (t) => {
   else h.notificationOccurred(t);
 };
 const act = async (fn) => { try { await fn(); } catch (e) { haptic('error'); say(e.message); } };
+// Пока запись не дошла до сервера, повторное нажатие не создаёт вторую; кнопки записи на это время отключены (body.busy)
+let busy = false;
+async function once(fn) {
+  if (busy) return;
+  document.body.classList.toggle('busy', busy = true);
+  try { return await fn(); } finally { document.body.classList.toggle('busy', busy = false); }
+}
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1500); }
 
-async function load() {
-  D = await call('data', { tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+let seq = 0, loadedAt = 0, raw = ''; // raw — последний ответ сервера, чтобы не перерисовывать экран без изменений
+// quiet — фоновое обновление: не мешает вводу текста и не трогает экран, если ничего не изменилось
+async function load(quiet) {
+  const n = ++seq;
+  loadedAt = Date.now();
+  const d = await call('data', { tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  if (n !== seq) return; // уже запрошены данные новее — опоздавший ответ затёр бы их
+  const s = today() + JSON.stringify(d);
+  if (quiet && s === raw) return;
+  raw = s;
+  D = d;
+  derive();
+  if (quiet && document.activeElement?.matches('#main input')) raw = ''; // экран перерисует следующее обновление
+  else render();
+}
+// Операции могли добавить в чате с ботом или автоплатежом, пока приложение было свёрнуто
+const refresh = () => { if (D && Date.now() - loadedAt > 2000) load(true).catch((e) => console.log('refresh', e)); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+tg?.onEvent?.('activated', refresh);
+
+// Показать изменённые операции сразу, не дожидаясь полной перезагрузки данных
+function setOps(ops) { D.ops = ops; raw = ''; derive(); render(); }
+async function saveOpRow(row) {
+  const { id } = await call('save', { table: 'ops', row });
+  const old = D.ops.find((o) => o.id === id);
+  const rub = old && old.amt === row.amt && old.acc === row.acc ? old.rub : null; // как на сервере: новая сумма — новый курс
+  setOps(putOp(D.ops, { ...old, ...row, id, rub }));
+}
+
+// Остатки, частоты и история — из D.ops; можно вызывать повторно
+function derive() {
   D.A = Object.fromEntries(D.accounts.map((a) => [a.id, { ...a, bal: a.init }]));
   D.accounts = D.accounts.map((a) => D.A[a.id]);
   D.C = Object.fromEntries(D.cats.map((c) => [c.id, c]));
@@ -92,7 +128,6 @@ async function load() {
   D.hist = { exp: [], inc: [] };
   for (const o of D.ops) if (o.cat && o.date >= year && D.hist[o.kind]) D.hist[o.kind].push({ cat: o.cat, acc: o.acc, v: inBase(o), date: o.date, note: o.note });
   if (!D.A[st.acc] || D.A[st.acc].archived) st.acc = D.A[D.user.last_acc] && !D.A[D.user.last_acc].archived ? D.user.last_acc : active()[0]?.id;
-  render();
 }
 const active = () => D.accounts.filter((a) => !a.archived);
 const counted = () => D.accounts.filter((a) => !a.archived || a.in_total); // входят в «Всего»
@@ -176,16 +211,18 @@ function entry() {
     ${bottom}
     ${recent.length ? groups(recent) : '<h4>За последние дни записей нет</h4>'}`;
 }
-// Видно 11 самых вероятных статей + «Ещё»: на истории за 3 месяца нужная попадает в эти 11 в ~91% случаев.
-const SHOW_CATS = 11;
+// Видно 10 самых вероятных статей + «Ещё» + «Новая» — ровно три ряда по четыре.
+const SHOW_CATS = 10;
 function catGrid() {
   const v = evalExpr(st.expr || '');
   const acc = D.A[st.acc];
-  const list = rankCats(catsOf(st.kind), D.hist[st.kind], { acc: st.acc, v: v > 0 && acc ? conv(v * 100, acc.cur) : 0, note: st.note, today: today() });
+  const list = rankCats(catsOf(st.kind), D.hist[st.kind], { acc: st.acc, v: v > 0 && acc ? conv(v * 100, acc.cur) : 0, note: st.note, today: today() })
+    .sort((a, b) => (b.id === st.newCat) - (a.id === st.newCat)); // только что созданная — первой, иначе без истории она спрячется в «Ещё»
   const tile = (c) => `<button data-a="saveOp" data-v="${c.id}"><i>${esc(c.icon)}</i><span>${esc(c.name)}</span></button>`;
-  if (list.length <= SHOW_CATS + 1) return list.map(tile).join('');
+  const add = `<button data-a="newCat" data-v="${st.kind}"><i>＋</i><span>Новая</span></button>`;
+  if (list.length <= SHOW_CATS + 1) return list.map(tile).join('') + add;
   return (st.allCats ? list : list.slice(0, SHOW_CATS)).map(tile).join('') +
-    `<button data-a="allCats"><i>${st.allCats ? '▴' : '＋'}</i><span>${st.allCats ? 'Свернуть' : `Ещё ${list.length - SHOW_CATS}`}</span></button>`;
+    `<button data-a="allCats"><i>${st.allCats ? '▴' : '▾'}</i><span>${st.allCats ? 'Свернуть' : `Ещё ${list.length - SHOW_CATS}`}</span></button>` + add;
 }
 const updCats = () => { const g = $('#catGrid'); if (g) g.innerHTML = catGrid(); };
 function key(x) {
@@ -197,7 +234,7 @@ function key(x) {
   updCats();
 }
 const amount = () => { const v = evalExpr(st.expr || ''); if (!(v > 0)) throw new Error('Введите сумму'); return Math.round(v * 100); };
-async function saved(msg) { st.allCats = false; st.expr = ''; st.note = ''; st.date = ''; st.toAmt = ''; haptic('success'); toast(msg); await load(); }
+function saved(msg) { st.allCats = false; st.newCat = null; st.expr = ''; st.note = ''; st.date = ''; st.toAmt = ''; haptic('success'); toast(msg); render(); load(true).catch((e) => console.log('refresh', e)); }
 
 // ----- Счета -----
 function accounts() {
@@ -254,8 +291,8 @@ function opForm(o) {
   if (o.kind === 'tr') fields.push({ k: 'to_acc', label: 'На счёт', type: 'select', opts: accOpts }, { k: 'to_amt', label: 'Зачислено', type: 'money' });
   else fields.push({ k: 'cat', label: 'Статья', type: 'select', opts: D.cats.filter((c) => c.kind === o.kind && (!c.archived || c.id === o.cat)).map((c) => [c.id, `${c.icon} ${c.name}`]) });
   fields.push({ k: 'note', label: 'Комментарий', type: 'text' });
-  form(KIND[o.kind], fields, o, (v) => call('save', { table: 'ops', row: { ...pick(v, ['date', 'acc', 'amt', 'cat', 'to_acc', 'to_amt', 'note']), id: o.id, kind: o.kind } }),
-    () => call('del', { table: 'ops', id: o.id }));
+  form(KIND[o.kind], fields, o, (v) => saveOpRow({ ...pick(v, ['date', 'acc', 'amt', 'cat', 'to_acc', 'to_amt', 'note']), id: o.id, kind: o.kind }),
+    async () => { await call('del', { table: 'ops', id: o.id }); setOps(D.ops.filter((x) => x.id !== o.id)); });
 }
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, o[k]]));
 
@@ -481,7 +518,11 @@ function catForm(c, kind) {
     { k: 'icon', label: 'Значок', type: 'emoji' },
     { k: 'kind', label: 'Тип', type: 'select', opts: [['exp', 'Расход'], ['inc', 'Доход']] },
     { k: 'archived', label: 'В архиве', type: 'check' },
-  ], c, (v) => { if (!v.name) throw new Error('Укажите название'); return call('save', { table: 'cats', row: { id: c.id, ...pick(v, ['name', 'icon', 'kind', 'archived']) } }); },
+  ], c, async (v) => {
+    if (!v.name) throw new Error('Укажите название');
+    const { id } = await call('save', { table: 'cats', row: { id: c.id, ...pick(v, ['name', 'icon', 'kind', 'archived']) } });
+    if (isNew) st.newCat = id;
+  },
   isNew ? null : () => call('del', { table: 'cats', id: c.id }));
 }
 
@@ -668,8 +709,8 @@ function form(title, fields, vals, onSave, onDel) {
         if (f.type !== 'money' || (f.show && !f.show(v)) || (f.optional && v[f.k] == null)) continue;
         if (!(v[f.k] > 0)) throw new Error(`${f.label}: введите сумму`);
       }
-      await onSave(v);
-      closeSheet(); haptic('success'); await load();
+      const ok = await once(async () => { await onSave(v); closeSheet(); haptic('success'); return true; });
+      if (ok) await load();
     });
   };
 }
@@ -737,18 +778,18 @@ document.addEventListener('touchstart', () => {}, { passive: true }); // без 
 
 // ---------- действия ----------
 const A = {
-  tab: (v) => { st.tab = v; render(); scrollTo(0, 0); },
+  tab: (v) => { st.tab = v; render(); scrollTo(0, 0); if (v === 'reports') refresh(); },
   go: (v) => A.tab(v),
   goTr: () => { st.kind = 'tr'; A.tab('entry'); },
   kind: (v) => { st.kind = v; st.acc = accsOf(v)[0]?.id ?? st.acc; if (st.to === st.acc) st.to = null; render(); },
   acc: (v) => { st.acc = +v; if (st.to === st.acc) st.to = null; render(); },
   key,
   allCats: () => { st.allCats = !st.allCats; updCats(); },
-  saveOp: (cid) => act(async () => {
-    await call('save', { table: 'ops', row: { date: st.date || today(), kind: st.kind, acc: st.acc, amt: amount(), cat: +cid, note: st.note } });
-    await saved(`${D.C[cid].icon} ${D.C[cid].name} записано`);
-  }),
-  saveTr: () => act(async () => {
+  saveOp: (cid) => act(() => once(async () => {
+    await saveOpRow({ date: st.date || today(), kind: st.kind, acc: st.acc, amt: amount(), cat: +cid, note: st.note });
+    saved(`${D.C[cid].icon} ${D.C[cid].name} записано`);
+  })),
+  saveTr: () => act(() => once(async () => {
     const amt = amount(), from = D.A[st.acc], to = D.A[st.to];
     if (!to) throw new Error('Выберите счёт зачисления');
     let toAmt = amt;
@@ -756,9 +797,9 @@ const A = {
       toAmt = st.toAmt.trim() ? Math.round(evalExpr(st.toAmt) * 100) : Math.round(conv(amt, from.cur, to.cur));
       if (!(toAmt > 0)) throw new Error('Неверная сумма зачисления');
     }
-    await call('save', { table: 'ops', row: { date: st.date || today(), kind: 'tr', acc: st.acc, amt, to_acc: st.to, to_amt: toAmt, note: st.note } });
-    await saved('Перевод записан');
-  }),
+    await saveOpRow({ date: st.date || today(), kind: 'tr', acc: st.acc, amt, to_acc: st.to, to_amt: toAmt, note: st.note });
+    saved('Перевод записан');
+  })),
   editOp: (id) => opForm(D.ops.find((o) => o.id === +id)),
   editAcc: (id) => accForm(D.A[id]),
   newAcc: () => accForm(null),

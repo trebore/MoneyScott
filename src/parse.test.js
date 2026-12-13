@@ -1,7 +1,7 @@
 // Запуск: node --test src/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evalExpr, parseEntry, matchCat, matchAcc, addPeriod, rankCats, catByNote } from '../public/lib.js';
+import { evalExpr, parseEntry, matchCat, matchAcc, addPeriod, rankCats, catByNote, putOp } from '../public/lib.js';
 
 const cats = [
   { id: 1, name: 'Продукты' }, { id: 2, name: 'Корм питомца' }, { id: 3, name: 'Мелочи OZON' }, { id: 4, name: 'Обеды' },
@@ -81,4 +81,10 @@ test('счёт', () => {
   assert.equal(matchAcc('карта хлеб', accs).acc.id, 1);
   assert.equal(matchAcc('кред', accs).acc.id, 2);
   assert.equal(matchAcc('хлеб', accs), null);
+});
+
+test('новая операция встаёт на место, правка не создаёт дубль', () => {
+  const ops = [{ id: 5, date: '2026-12-02' }, { id: 3, date: '2026-12-01' }];
+  assert.deepEqual(putOp(ops, { id: 6, date: '2026-12-01' }).map((o) => o.id), [5, 6, 3]);
+  assert.deepEqual(putOp(ops, { id: 3, date: '2026-12-03', amt: 7 }), [{ id: 3, date: '2026-12-03', amt: 7 }, ops[0]]);
 });

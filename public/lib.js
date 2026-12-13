@@ -37,6 +37,10 @@ export function addPeriod(date, every, unit) {
   return d.toISOString().slice(0, 10);
 }
 
+// Вставить или заменить операцию, сохранив порядок сервера: новые даты сверху, внутри дня — новые id.
+export const putOp = (ops, o) =>
+  [...ops.filter((x) => x.id !== o.id), o].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+
 // Угадывание статьи. hist: [{cat, acc, v — сумма в базовой валюте, date}], ctx: {acc, v (0 — сумма не введена), today}.
 // Балл = (частота + 3 × частота с этого счёта) × похожесть суммы на обычные суммы статьи.
 // Свежие операции важнее: вес падает вдвое каждые 60 дней.
