@@ -1,9 +1,11 @@
 // Запуск: node --test src/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evalExpr, parseEntry, matchCat, matchAcc, addPeriod, rankCats, catByNote, putOp } from '../public/lib.js';
+import { readFileSync } from 'node:fs';
+import { evalExpr, parseEntry, matchCat, matchAcc, addPeriod, rankCats, catByNote, putOp, nextOf } from '../public/lib.js';
 import { sceneOf } from '../public/greet.js';
-import { CITIES, nextCity } from '../public/cities.js';
+import { CITIES } from '../public/cities.js';
+import { QUOTES } from '../public/quotes.js';
 
 const cats = [
   { id: 1, name: 'Продукты' }, { id: 2, name: 'Корм питомца' }, { id: 3, name: 'Мелочи OZON' }, { id: 4, name: 'Обеды' },
@@ -89,12 +91,28 @@ test('сцена приветствия по часам', () => {
   assert.deepEqual([0, 4, 5, 8, 12, 17, 20, 23].map(sceneOf), ['night', 'night', 'dawn', 'morning', 'day', 'sunset', 'evening', 'night']);
 });
 
-test('города: за круг показываются все, подряд не повторяются', () => {
-  const all = Object.keys(CITIES), shown = [];
-  let seen = ['удалённый город'];
-  for (let i = 0; i < 200; i++) { seen = nextCity(seen); shown.push(seen.at(-1)); }
-  assert.deepEqual(shown.slice(0, all.length).sort(), [...all].sort());
-  assert.ok(shown.every((c, i) => c !== shown[i - 1]));
+test('без частых повторов: за круг всё, потом не раньше чем через половину', () => {
+  for (const all of [Object.keys(CITIES), QUOTES]) {
+    const shown = [];
+    let seen = ['удалённое'];
+    for (let i = 0; i < all.length * 6; i++) { seen = nextOf(all, seen); shown.push(seen.at(-1)); }
+    assert.deepEqual(shown.slice(0, all.length).sort(), [...all].sort());
+    const half = Math.floor(all.length / 2);
+    assert.ok(shown.every((x, i) => !shown.slice(Math.max(0, i - half), i).includes(x)));
+  }
+});
+
+test('фразы: от 100, без дублей, короткие', () => {
+  assert.ok(QUOTES.length >= 100, String(QUOTES.length));
+  assert.equal(new Set(QUOTES.map((q) => q.toLowerCase())).size, QUOTES.length);
+  assert.deepEqual(QUOTES.filter((q) => !q.trim() || q.length > 110), []);
+});
+
+test('подсказки ведут к существующим кнопкам', () => {
+  const ui = ['app.js', 'index.html'].map((f) => readFileSync(new URL('../public/' + f, import.meta.url), 'utf8')).join('');
+  const labels = QUOTES.filter((q) => q.includes('→')).flatMap((q) => [...q.matchAll(/«([^»]+)»/g)].map((m) => m[1]));
+  assert.ok(labels.length > 30);
+  assert.deepEqual([...new Set(labels)].filter((l) => !ui.includes(l)), []);
 });
 
 test('сумма с недописанными копейками', () => assert.equal(evalExpr('5.'), 5));

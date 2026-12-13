@@ -116,12 +116,3 @@ export const CITIES = {
   aktau: ['Актау', aktau], pyatigorsk: ['Пятигорск', pyatigorsk], moscow: ['Москва', moscow],
   piter: ['Санкт-Петербург', piter], nizhny: ['Нижний Новгород', nizhny],
 };
-
-// seen — уже показанные в этом круге, последний — прошлый показ. Пока не покажем все, не повторяем; подряд — никогда.
-export function nextCity(seen) {
-  const all = Object.keys(CITIES);
-  let s = seen.filter((c) => all.includes(c));
-  if (s.length >= all.length) s = s.slice(-1);
-  const rest = all.filter((c) => !s.includes(c));
-  return [...s, rest[Math.floor(Math.random() * rest.length)]];
-}

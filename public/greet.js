@@ -1,15 +1,17 @@
 // Приветствие при запуске: город в матовых пастельных тонах, по часам телефона. Города — cities.js.
-import { CITIES, nextCity } from './cities.js';
+import { CITIES } from './cities.js';
+import { QUOTES } from './quotes.js';
+import { nextOf } from './lib.js';
 
 // Картинок нет — сцена рисуется в SVG под размер экрана.
 
 const S = {
   dawn: { hi: 'Доброе утро', sky: ['#bdbbd8', '#e6c8d3', '#fbe0cb'], sun: '#fdeccb', sy: 492, sx: 0.7, far: '#dcbfcd', mid: '#bb9fb9', near: '#8f7d9f', lit: '#ffe7b8', dim: '#a291b0', water: '#d3bacb', cloud: '#f7dcd6', ink: '#463a58', on: 0.16, birds: 1 },
   morning: { hi: 'Доброе утро', sky: ['#b7d3e3', '#d9e9e8', '#f9efdb'], sun: '#fff2c9', sy: 430, sx: 0.74, far: '#c8dade', mid: '#a4c0c7', near: '#7c9da9', lit: '#f3eedd', dim: '#92b0ba', water: '#b7d1d7', cloud: '#f6f6ee', ink: '#2c4a58', on: 0.3, birds: 1 },
-  day: { hi: 'Добрый день', sky: ['#a9c8e6', '#cfe1ef', '#eef2ea'], sun: '#fff5d6', sy: 330, sx: 0.78, far: '#c7d7e4', mid: '#a8bfd2', near: '#86a2ba', lit: '#e9f1f4', dim: '#9ab3c8', water: '#b1cce0', cloud: '#f7f9f8', ink: '#2a4560', on: 0.35, birds: 1 },
+  day: { hi: 'Добрый день', sky: ['#a9c8e6', '#cfe1ef', '#eef2ea'], sun: '#fff5d6', sy: 385, sx: 0.78, far: '#c7d7e4', mid: '#a8bfd2', near: '#86a2ba', lit: '#e9f1f4', dim: '#9ab3c8', water: '#b1cce0', cloud: '#f7f9f8', ink: '#2a4560', on: 0.35, birds: 1 },
   sunset: { hi: 'Добрый вечер', sky: ['#a5a1cb', '#dfb0c0', '#f8c9a6', '#fcdcae'], sun: '#fde0a9', sy: 500, sx: 0.3, far: '#d3a0ae', mid: '#a67e9b', near: '#6f5c82', lit: '#ffdf9f', dim: '#80698f', water: '#cf9eac', cloud: '#f3c3bd', ink: '#3d2f55', on: 0.34, birds: 1 },
-  evening: { hi: 'Добрый вечер', sky: ['#4b527c', '#7a749f', '#c79db0'], moon: '#f6e9d2', sy: 330, sx: 0.76, far: '#7d749c', mid: '#5c5982', near: '#40426a', lit: '#fbd797', dim: '#4d4f78', water: '#615f8a', cloud: '#8f84a9', ink: '#f8f0f5', on: 0.55, stars: 22 },
-  night: { hi: 'Доброй ночи', sky: ['#272f50', '#3c456d', '#666a94'], moon: '#f1ead9', sy: 320, sx: 0.72, far: '#4b537c', mid: '#394168', near: '#2a3153', lit: '#f0d08e', dim: '#343c62', water: '#3a4269', cloud: '#4d557e', ink: '#eef0fa', on: 0.2, stars: 60 },
+  evening: { hi: 'Добрый вечер', sky: ['#4b527c', '#7a749f', '#c79db0'], moon: '#f6e9d2', sy: 385, sx: 0.76, far: '#7d749c', mid: '#5c5982', near: '#40426a', lit: '#fbd797', dim: '#4d4f78', water: '#615f8a', cloud: '#8f84a9', ink: '#f8f0f5', on: 0.55, stars: 22 },
+  night: { hi: 'Доброй ночи', sky: ['#272f50', '#3c456d', '#666a94'], moon: '#f1ead9', sy: 380, sx: 0.72, far: '#4b537c', mid: '#394168', near: '#2a3153', lit: '#f0d08e', dim: '#343c62', water: '#3a4269', cloud: '#4d557e', ink: '#eef0fa', on: 0.2, stars: 60 },
 };
 
 export const sceneOf = (h) => (h < 5 || h >= 23 ? 'night' : h < 8 ? 'dawn' : h < 12 ? 'morning' : h < 17 ? 'day' : h < 20 ? 'sunset' : 'evening');
@@ -101,31 +103,35 @@ function draw(p, W, city) {
 // выбранный в «Ещё» город хранится на телефоне; пусто — города по очереди
 export const fixedCity = () => { try { const c = localStorage.getItem('city'); return Object.hasOwn(CITIES, c) ? c : ''; } catch { return ''; } };
 
-const SHOW = 2000; // мс: меньше не успеть прочитать; касание закрывает раньше
+// следующий город или фраза; что уже показывали, помнит телефон
+function next(key, all) {
+  let seen = [];
+  try { seen = JSON.parse(localStorage.getItem(key)) || []; } catch {}
+  seen = nextOf(all, Array.isArray(seen) ? seen : []);
+  try { localStorage.setItem(key, JSON.stringify(seen)); } catch {}
+  return seen.at(-1);
+}
+
+const SHOW = 4000, LONG = 5500; // мс: чтобы успеть прочитать фразу; LONG — для подсказок длиннее 60 знаков; касание закрывает раньше
 
 // until — загрузка данных: заставка держится, пока она не закончится. Касание закрывает сразу.
 export function greet(name, until, now = new Date(), city = fixedCity()) {
-  if (!city) {
-    let seen = [];
-    try { seen = JSON.parse(localStorage.getItem('cities')) || []; } catch {}
-    seen = nextCity(seen);
-    try { localStorage.setItem('cities', JSON.stringify(seen)); } catch {}
-    city = seen.at(-1);
-  }
+  city ||= next('cities', Object.keys(CITIES));
   document.querySelector('#greet')?.remove();
   const p = S[sceneOf(now.getHours())], el = document.createElement('div');
   el.id = 'greet';
   el.style.color = p.ink;
-  el.innerHTML = draw(p, Math.min(2600, Math.max(300, (H * innerWidth) / (innerHeight || H))), CITIES[city][1]) + '<div class="g-text" role="status"><p></p><b></b><small></small></div><div class="g-city-name"></div>';
-  const [hi, who, date] = el.querySelector('.g-text').children;
+  el.innerHTML = draw(p, Math.min(2600, Math.max(300, (H * innerWidth) / (innerHeight || H))), CITIES[city][1]) + '<div class="g-text" role="status"><p></p><b></b><small></small><q></q></div><div class="g-city-name"></div>';
+  const [hi, who, date, quote] = el.querySelector('.g-text').children;
   hi.textContent = p.hi + ',';
   who.textContent = name;
   date.textContent = now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+  quote.textContent = QUOTES[next('quotes', QUOTES.map((_, i) => i))];
   const label = el.querySelector('.g-city-name');
   label.textContent = CITIES[city][0];
   if (!el.querySelector('#g-water')) label.style.color = '#fff'; // на тёмной земле цвет текста сцены не читается
   document.body.append(el);
   const close = () => { el.classList.add('bye'); setTimeout(() => el.remove(), 450); };
   el.onclick = close;
-  Promise.allSettled([until, new Promise((r) => setTimeout(r, SHOW))]).then(close);
+  Promise.allSettled([until, new Promise((r) => setTimeout(r, quote.textContent.length > 60 ? LONG : SHOW))]).then(close);
 }

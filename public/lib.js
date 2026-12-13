@@ -41,6 +41,15 @@ export function addPeriod(date, every, unit) {
 export const putOp = (ops, o) =>
   [...ops.filter((x) => x.id !== o.id), o].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
 
+// Случайный выбор без частых повторов. seen — уже показанные, последний — прошлый показ.
+// Когда показано всё, забываем только старую половину: недавнее сразу не вернётся. Возвращает новый seen, выбранное — в конце.
+export function nextOf(all, seen) {
+  let s = seen.filter((x) => all.includes(x));
+  if (s.length >= all.length) s = s.slice(-Math.floor(all.length / 2));
+  const rest = all.filter((x) => !s.includes(x));
+  return [...s, rest[Math.floor(Math.random() * rest.length)]];
+}
+
 // Угадывание статьи. hist: [{cat, acc, v — сумма в базовой валюте, date}], ctx: {acc, v (0 — сумма не введена), today}.
 // Балл = (частота + 3 × частота с этого счёта) × похожесть суммы на обычные суммы статьи.
 // Свежие операции важнее: вес падает вдвое каждые 60 дней.
