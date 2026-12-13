@@ -61,6 +61,14 @@ test('у перевода нет статьи, несуществующие да
   assert.equal((await api('save', { table: 'recur', row: { ...row(), date: undefined, every: 1e12, unit: 'm', next: '2026-12-01', remind: false } })).status, 400);
 });
 
+test('имя профиля сохраняется и приходит с данными', async () => {
+  const { api } = await setup();
+  await api('settings', { name: ' Анна ' });
+  const { user: u } = await api('data', {});
+  assert.deepEqual([u.name, u.base], ['Анна', 'RUB']);
+  assert.equal((await api('settings', { name: 'я'.repeat(41) })).status, 400);
+});
+
 test('битый автоплатёж не мешает остальным', async () => {
   const { db, env, count } = await setup();
   const today = new Date().toISOString().slice(0, 10);

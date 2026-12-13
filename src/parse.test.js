@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evalExpr, parseEntry, matchCat, matchAcc, addPeriod, rankCats, catByNote, putOp } from '../public/lib.js';
+import { sceneOf } from '../public/greet.js';
 
 const cats = [
   { id: 1, name: 'Продукты' }, { id: 2, name: 'Корм питомца' }, { id: 3, name: 'Мелочи OZON' }, { id: 4, name: 'Обеды' },
@@ -81,6 +82,10 @@ test('счёт', () => {
   assert.equal(matchAcc('карта хлеб', accs).acc.id, 1);
   assert.equal(matchAcc('кред', accs).acc.id, 2);
   assert.equal(matchAcc('хлеб', accs), null);
+});
+
+test('сцена приветствия по часам', () => {
+  assert.deepEqual([0, 4, 5, 8, 12, 17, 20, 23].map(sceneOf), ['night', 'night', 'dawn', 'morning', 'day', 'sunset', 'evening', 'night']);
 });
 
 test('сумма с недописанными копейками', () => assert.equal(evalExpr('5.'), 5));

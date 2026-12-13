@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS users (
   tz TEXT NOT NULL DEFAULT 'Asia/Almaty',
   last_acc INTEGER,
   pending TEXT,                     -- (устарело) черновик старого бота
-  ui TEXT                           -- состояние единственного сообщения бота (JSON)
+  ui TEXT,                          -- состояние единственного сообщения бота (JSON)
+  name TEXT                         -- имя для приветствия в приложении; пусто — без приветствия
 );
 CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY, uid INTEGER NOT NULL,

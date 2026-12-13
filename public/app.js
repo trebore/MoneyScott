@@ -1,4 +1,5 @@
 import { evalExpr, rankCats, addPeriod, putOp } from './lib.js';
+import { greet } from './greet.js';
 
 const tg = window.Telegram?.WebApp;
 tg?.ready(); tg?.expand();
@@ -576,7 +577,8 @@ function more() {
     <button class="op" data-a="export"><b>📤 Выгрузить всё в CSV (придёт в чат)</b><span>›</span></button>
     <h4>Курсы ЦБ</h4>${used.map((c) => `<div class="op"><span>1 ${c}</span><span>${(D.rates[c] || 0).toFixed(c === 'KZT' ? 4 : 2)} ₽</span></div>`).join('')}
     <h4>Ввод в чате с ботом</h4>
-    <p class="hint">«2552 продукты лапша» — расход с последнего счёта<br>«1000 бизнес кредит» — со счёта, начинающегося на «кредит»<br>«+1800 подработки» — доход<br>/balance — остатки, /today — за сегодня. Под записью есть «↩️ Отменить»</p>`;
+    <p class="hint">«2552 продукты лапша» — расход с последнего счёта<br>«1000 бизнес кредит» — со счёта, начинающегося на «кредит»<br>«+1800 подработки» — доход<br>/balance — остатки, /today — за сегодня. Под записью есть «↩️ Отменить»</p>
+    <button class="op" data-a="nameForm"><b>👋 Имя профиля</b><span class="hint">${esc(D.user.name || 'не указано')} ›</span></button>`;
 }
 
 function catsPage() {
@@ -912,6 +914,7 @@ const A = {
   },
   retry: () => { $('#main').innerHTML = '<p class="hint">Загрузка…</p>'; start(); },
   closeSheet,
+  nameForm,
   newBudget: () => budgetForm(null),
   editBudget: (id) => budgetForm(D.budgets.find((b) => b.id === +id)),
   editCat: (id) => catForm(D.C[id]),
@@ -973,7 +976,25 @@ const typing = (el) => el.matches?.('input:not([type=checkbox]),select,textarea'
 document.addEventListener('focusin', (e) => { if (typing(e.target)) document.body.classList.add('kb'); });
 document.addEventListener('focusout', () => document.body.classList.remove('kb'));
 
+// Имя хранится на сервере, а на телефоне — копия, чтобы поздороваться до загрузки данных. Пустое имя — без приветствия.
+const NAME_KEY = 'name:' + (tg?.initDataUnsafe?.user?.id || '');
+const savedName = () => { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } };
+const keepName = (v) => { try { localStorage.setItem(NAME_KEY, v); } catch {} };
+function nameForm() {
+  form('Имя профиля', [{ k: 'name', label: 'Как к вам обращаться при запуске (пусто — без приветствия)', type: 'text' }], { name: D.user.name || '' }, async (v) => {
+    await call('settings', { name: v.name });
+    keepName(v.name);
+    if (v.name) greet(v.name);
+  });
+}
 const start = () => load().catch((e) => { $('#main').innerHTML = `<p class="hint">${esc(e.message)}</p><button class="big" data-a="retry">Повторить</button>`; });
 // графики грузятся отдельно и не задерживают запуск; пришли позже открытия отчёта — дорисовать
 $('#chartjs')?.addEventListener('load', () => { if (D && st.tab === 'reports') render(); });
-start();
+const known = savedName(), first = start();
+if (known) greet(known, first);
+first.then(() => {
+  if (!D) return;
+  const name = D.user.name || '';
+  keepName(name);
+  if (name && !known) greet(name); // первый запуск на этом устройстве: имя узнали только сейчас
+});

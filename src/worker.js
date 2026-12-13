@@ -335,7 +335,7 @@ async function api(req, env, path, ctx) {
       all('SELECT * FROM goals WHERE uid=? ORDER BY id'),
     ]);
     const { holdings, quotes } = await userQuotes(env, uid, false, ctx);
-    return json({ user: { base: user.base, last_acc: user.last_acc }, accounts, cats, ops, recur, budgets, goals, holdings, quotes, rates: await getRates(env) });
+    return json({ user: { base: user.base, last_acc: user.last_acc, name: user.name }, accounts, cats, ops, recur, budgets, goals, holdings, quotes, rates: await getRates(env) });
   }
 
   if (path === 'prices') {
@@ -344,6 +344,12 @@ async function api(req, env, path, ctx) {
   }
 
   if (path === 'settings') {
+    if ('name' in body) {
+      const name = V.s(body.name);
+      if (name.length > 40) throw bad('имя: не длиннее 40 символов');
+      await env.DB.prepare('UPDATE users SET name=? WHERE id=?').bind(name, uid).run();
+      return json({ ok: true });
+    }
     await env.DB.prepare('UPDATE users SET base=? WHERE id=?').bind(V.cur(body.base), uid).run();
     return json({ ok: true });
   }

@@ -124,6 +124,23 @@ body.busy :is(.keypad,.cats,.form,.sheet .big,.sheet .danger){pointer-events:non
 #toast button{pointer-events:none;white-space:nowrap;color:#6ab7ff;font-weight:600;padding:10px 4px 10px 14px;margin:-8px 0}
 #toast.show button{pointer-events:auto}
 #sheet:not([hidden])~#toast:has(button){display:none} /* «Отменить» не должно закрывать кнопки формы */
+/* приветствие при запуске, сцена — greet.js */
+#greet{position:fixed;inset:0;z-index:30;overflow:hidden;transition:opacity .45s ease,transform .45s ease}
+#greet.bye{opacity:0;transform:scale(1.04);pointer-events:none}
+#greet svg{position:absolute;inset:0;width:100%;height:100%}
+.g-text{position:absolute;left:0;right:0;top:calc(max(13vh,64px) + var(--tg-safe-area-inset-top,0px));padding:0 28px;text-align:center}
+.g-text p{margin:0;font-size:21px}
+.g-text b{display:block;font-size:40px;line-height:1.15;font-weight:600;letter-spacing:-.02em;margin:2px 0 10px;overflow-wrap:anywhere}
+.g-text small{color:inherit;font-size:15px}
+@media (prefers-reduced-motion:no-preference){
+.g-text>*{animation:g-up .7s .1s ease-out both}.g-text b{animation-delay:.22s}.g-text small{animation-delay:.36s}
+.g-sun{animation:g-rise 1.9s cubic-bezier(.2,.7,.3,1) both}
+.g-far{animation:g-up 1s ease-out both}.g-mid{animation:g-up 1.1s .08s ease-out both}.g-near{animation:g-up 1.2s .16s ease-out both}
+.g-cloud{animation:g-drift 9s linear both}.g-lit{animation:g-on 1.1s .6s ease-out both}}
+@keyframes g-up{from{opacity:0;transform:translateY(22px)}}
+@keyframes g-rise{from{transform:translateY(70px)}}
+@keyframes g-drift{to{transform:translateX(26px)}}
+@keyframes g-on{from{opacity:.15}}
 </style>
 </head>
 <body>
