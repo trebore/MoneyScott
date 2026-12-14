@@ -113,3 +113,40 @@ test('свой сервер: статика, вход, удаление, отк�
   await assert.rejects(env.DB.batch([put.bind('a', '1'), put.bind('a', '2')]));
   assert.equal(n(), 0);
 });
+
+test('вход по коду от бота: одноразовый, срок, выход', async () => {
+  const sent = [];
+  const { env, db, hook } = await setup(async (u, o) => { sent.push(String(o?.body)); return new Response('{"ok":true,"result":{"message_id":1}}'); });
+  const post = (path, body, cookie) => worker.fetch(new Request('http://x/api/' + path, { method: 'POST', headers: cookie ? { Cookie: cookie } : {}, body: JSON.stringify(body) }), env, { waitUntil() {} });
+  const getCode = async (text = '/login', chat = 7) => {
+    sent.length = 0;
+    await hook({ message: { from: { id: 7 }, chat: { id: chat }, message_id: 5, text } });
+    return /<code>([\d ]+)<\/code>/.exec(sent.join())?.[1];
+  };
+  const enter = async (code) => { const r = await post('login', { code }); return { status: r.status, set: r.headers.get('set-cookie') || '' }; };
+
+  const code = await getCode('/start login');
+  assert.match(code, /^\d{5} \d{5}$/);
+  assert.ok(!JSON.stringify(db.prepare('SELECT ui FROM users').all()).includes(code), 'код не остаётся в базе');
+  const both = await Promise.all([enter(code), enter(code)]); // два запроса сразу — войдёт один
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 400]);
+  const { set } = both.find((r) => r.status === 200);
+  for (const f of ['HttpOnly', 'Secure', 'SameSite=Strict']) assert.ok(set.includes(f), f);
+  const cookie = set.split(';')[0];
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM auth').all()).includes(cookie.slice(2)));
+
+  assert.equal((await post('data', {}, 'x=1; ' + cookie)).status, 200);
+  for (const c of [undefined, 's=' + '0'.repeat(64), cookie.slice(0, -1)]) assert.equal((await post('data', {}, c)).status, 401);
+  for (const c of ['', null, undefined, '00000 00000', {}]) assert.equal((await enter(c)).status, 400);
+  const c2 = await getCode(); // просроченные код и сессия не подходят
+  db.exec('UPDATE auth SET exp=1');
+  assert.equal((await enter(c2)).status, 400);
+  assert.equal((await post('data', {}, cookie)).status, 401);
+  assert.equal(await getCode('/login', -100), undefined, 'в группе кода нет');
+
+  const one = (await enter(await getCode())).set.split(';')[0], two = (await enter(await getCode())).set.split(';')[0];
+  assert.match((await post('logout', {}, one)).headers.get('set-cookie'), /Max-Age=0/);
+  assert.deepEqual([(await post('data', {}, one)).status, (await post('data', {}, two)).status], [401, 200]);
+  await getCode('/logout');
+  assert.equal((await post('data', {}, two)).status, 401);
+});

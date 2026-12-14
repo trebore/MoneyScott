@@ -30,7 +30,7 @@ export function openDb(file) {
   return db;
 }
 
-const TYPES = { html: 'text/html', js: 'text/javascript' };
+const TYPES = { html: 'text/html', js: 'text/javascript', webmanifest: 'application/manifest+json', png: 'image/png' };
 const LIMIT = 1e6; // байт в запросе
 
 export function serve(env) {

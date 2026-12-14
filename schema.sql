@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS users (
   ui TEXT,                          -- состояние единственного сообщения бота (JSON)
   name TEXT                         -- имя для приветствия в приложении; пусто — без приветствия
 );
+-- вход в браузере: одноразовые коды от бота и открытые сессии; сами значения не хранятся, только SHA-256
+CREATE TABLE IF NOT EXISTS auth (
+  hash TEXT PRIMARY KEY, uid INTEGER NOT NULL,
+  exp INTEGER NOT NULL               -- до какого времени действует, мс
+);
 CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY, uid INTEGER NOT NULL,
   name TEXT NOT NULL, cur TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',

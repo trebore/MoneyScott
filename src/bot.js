@@ -2,7 +2,7 @@
 // Механики — как в мини-приложении: цифровая клавиатура, счета и статьи по частоте/сумме/комментарию.
 import { parseEntry, matchCat, matchAcc, rankCats, catByNote, evalExpr } from '../public/lib.js';
 import {
-  tg, fmt, localDate, ensureUser, activeAccounts, catsByUsage, insertOp, getRates, conv, fixRub, loadHist, holdingsByAcc, BAL, accBalance,
+  tg, fmt, localDate, ensureUser, activeAccounts, catsByUsage, insertOp, getRates, conv, fixRub, loadHist, holdingsByAcc, BAL, accBalance, loginCode, logoutAll,
 } from './worker.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -29,7 +29,8 @@ async function load(env, uid) {
   try { ui = JSON.parse(user.ui || '{}'); } catch {}
   return { user, ui };
 }
-const store = (env, uid, ui) => env.DB.prepare('UPDATE users SET ui=? WHERE id=?').bind(JSON.stringify(ui), uid).run();
+// flash живёт один показ, в базу не пишем: в нём бывает код входа
+const store = (env, uid, ui) => env.DB.prepare('UPDATE users SET ui=? WHERE id=?').bind(JSON.stringify({ ...ui, flash: undefined }), uid).run();
 const reset = (ui, s = 'home') => {
   for (const k of ['expr', 'note', 'to', 'all', 'pick', 'op', 'sub', 'acc', 'kind']) delete ui[k];
   ui.s = s;
@@ -54,7 +55,12 @@ export async function onMessage(env, msg) {
   const { user, ui } = await load(env, uid);
   await tg(env, 'deleteMessage', { chat_id: chat, message_id: msg.message_id }); // в чате остаётся только сообщение бота
   ui.flash = ''; delete ui.last;
-  if (/^\/(start|menu)/.test(text)) reset(ui);
+  if (/^\/(start )?login/.test(text)) {
+    reset(ui);
+    ui.flash = chat !== uid ? '🔑 Код для входа выдаю только в личном чате' // в группе его увидели бы все
+      : `🔑 Код для входа в браузере (нажмите, чтобы скопировать):\n<code>${(await loginCode(env, uid)).replace(/^.{5}/, '$& ')}</code>\nДействует 5 минут. Никому его не сообщайте: с ним видны все ваши финансы.\nВыйти на всех устройствах: /logout`;
+  } else if (/^\/logout/.test(text)) { await logoutAll(env, uid); reset(ui); ui.flash = '🔒 Вход в браузере закрыт на всех устройствах'; }
+  else if (/^\/(start|menu)/.test(text)) reset(ui);
   else if (/^\/help/.test(text)) { reset(ui); ui.flash = HELP; }
   else if (/^\/balance/.test(text)) reset(ui, 'accs');
   else if (/^\/today/.test(text)) reset(ui, 'today');

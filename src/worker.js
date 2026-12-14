@@ -70,7 +70,7 @@ async function setup(env, origin) {
   return {
     webhook: await tg(env, 'setWebhook', { url: origin + '/tg', secret_token: env.WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query'] }),
     menu: await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Финансы', web_app: { url: origin + '/' } } }),
-    cmds: await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'Главное меню' }, { command: 'help', description: 'Как вводить' }] }),
+    cmds: await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'Главное меню' }, { command: 'help', description: 'Как вводить' }, { command: 'login', description: 'Код для входа в браузере' }] }),
   };
 }
 
@@ -282,6 +282,45 @@ async function checkInit(initData, token) {
   return JSON.parse(p.get('user') || 'null');
 }
 
+// ---------- Вход в браузере: код от бота → сессия в cookie ----------
+const CODE_MS = 5 * 60e3, SESSION_S = 90 * 86400;
+const sha = async (s) => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s))));
+const addAuth = (env, hash, uid, ms) => env.DB.prepare('INSERT INTO auth(hash,uid,exp) VALUES (?,?,?)').bind(hash, uid, Date.now() + ms);
+
+export async function loginCode(env, uid) {
+  // 10 цифр на 5 минут: перебором не угадать, поэтому счётчик попыток не нужен
+  const code = [...crypto.getRandomValues(new Uint32Array(2))].map((n) => String(n % 1e5).padStart(5, '0')).join('');
+  await env.DB.batch([env.DB.prepare('DELETE FROM auth WHERE exp<?').bind(Date.now()), addAuth(env, await sha('code:' + code), uid, CODE_MS)]);
+  return code;
+}
+export const logoutAll = (env, uid) => env.DB.prepare('DELETE FROM auth WHERE uid=?').bind(uid).run();
+
+const sessionOf = (req) => /(?:^|;\s*)s=([0-9a-f]{64})(?:;|$)/.exec(req.headers.get('Cookie') || '')?.[1];
+const withCookie = (r, value, age) => { r.headers.set('Set-Cookie', `s=${value}; Path=/api; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`); return r; };
+
+async function login(env, code) {
+  // удаление и проверка одним запросом: код сработает только один раз, даже если его прислали дважды одновременно
+  const row = await env.DB.prepare('DELETE FROM auth WHERE hash=? AND exp>? RETURNING uid')
+    .bind(await sha('code:' + String(code).replace(/\D/g, '')), Date.now()).first();
+  if (!row) throw bad('Код не подошёл или устарел. Запросите у бота новый');
+  const token = hex(crypto.getRandomValues(new Uint8Array(32)));
+  await addAuth(env, await sha('session:' + token), row.uid, SESSION_S * 1e3).run();
+  return withCookie(json({ ok: true }), token, SESSION_S);
+}
+async function logout(req, env) {
+  const s = sessionOf(req);
+  if (s) await env.DB.prepare('DELETE FROM auth WHERE hash=?').bind(await sha('session:' + s)).run();
+  return withCookie(json({ ok: true }), '', 0);
+}
+// Кто обращается: подпись Telegram, а вне Telegram — сессия
+async function whoIs(req, env) {
+  const user = await checkInit(req.headers.get('X-Init-Data') || '', env.BOT_TOKEN);
+  if (user) return user.id;
+  const s = sessionOf(req);
+  return s && (await env.DB.prepare('SELECT uid FROM auth WHERE hash=? AND exp>?').bind(await sha('session:' + s), Date.now()).first())?.uid;
+}
+let botName;
+
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
 const V = {
   s: (v) => { if (typeof v !== 'string' || v.length > 500) throw bad('текст'); return v.trim(); },
@@ -314,11 +353,13 @@ const COLS = {
 };
 
 async function api(req, env, path, ctx) {
-  const tgUser = await checkInit(req.headers.get('X-Init-Data') || '', env.BOT_TOKEN);
-  if (!tgUser) return json({ error: 'auth' }, 401);
-  const uid = tgUser.id;
+  const body = (await req.json().catch(() => null)) || {};
+  if (path === 'login') return login(env, body.code);
+  if (path === 'logout') return logout(req, env);
+  if (path === 'bot') return json({ name: botName ||= (await tg(env, 'getMe', {})).result?.username }); // для ссылки на экране входа
+  const uid = await whoIs(req, env);
+  if (!uid) return json({ error: 'auth' }, 401);
   const user = await ensureUser(env, uid);
-  const body = await req.json().catch(() => ({}));
   const all = async (sql) => (await env.DB.prepare(sql).bind(uid).all()).results;
 
   if (path === 'data') {

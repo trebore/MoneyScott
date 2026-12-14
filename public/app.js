@@ -2,6 +2,7 @@ import { evalExpr, rankCats, addPeriod, putOp } from './lib.js';
 import { greet, fixedCity } from './greet.js';
 import { CITIES } from './cities.js';
 
+await window.tgReady; // есть только внутри Telegram, см. index.html
 const tg = window.Telegram?.WebApp;
 tg?.ready(); tg?.expand();
 const tgv = (v) => tg?.isVersionAtLeast?.(v);
@@ -49,13 +50,15 @@ async function call(path, body = {}, opts) {
     method: 'POST', headers: { 'content-type': 'application/json', 'X-Init-Data': tg?.initData || '' }, body: JSON.stringify(body), ...opts,
   }).catch(() => { throw Object.assign(new Error('Нет связи с сервером'), { net: true }); });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error === 'auth' ? 'Откройте приложение из Telegram' : d.error || 'Ошибка ' + r.status);
+  if (d.error === 'auth' && !tg) loginPage();
+  if (!r.ok) throw new Error(d.error === 'auth' ? (tg ? 'Закройте приложение и откройте его снова' : 'Войдите заново') : d.error || 'Ошибка ' + r.status);
   return d;
 }
-const say = (m) => (tg?.showAlert ? tg.showAlert(m) : console.log(m));
-const ask = (m, cb) => (tg?.showConfirm ? tg.showConfirm(m, cb) : cb(true));
-// виброотклик Telegram: 'select' | 'tap' (лёгкий) | 'press' (средний, важное) | 'success' | 'error'; вне Telegram ничего не делает
+const say = (m) => (tg ? tg.showAlert(m) : alert(m));
+const ask = (m, cb) => (tg ? tg.showConfirm(m, cb) : cb(confirm(m)));
+// виброотклик Telegram: 'select' | 'tap' (лёгкий) | 'press' (средний, важное) | 'success' | 'error'; вне Telegram — вибрация самого телефона (на iPhone её нет)
 const haptic = (t) => {
+  if (t && !tg) navigator.vibrate?.(t === 'error' ? [30, 60, 30] : 10);
   const h = tg?.HapticFeedback;
   if (!t || !h || !tgv('6.1')) return;
   if (t === 'select') h.selectionChanged();
@@ -210,6 +213,7 @@ const PAGES = { entry, accounts, feed, reports, more, cats: catsPage, recur: rec
 const SUB = ['cats', 'recur', 'goals', 'portfolio']; // подстраницы «Ещё»
 const AFTER = { reports: drawCharts };
 function render() {
+  if (document.body.classList.contains('out')) return; // открыт экран входа
   if (chart) { chart.destroy(); chart = null; }
   const navTab = SUB.includes(st.tab) ? 'more' : st.tab;
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === navTab));
@@ -217,14 +221,14 @@ function render() {
   AFTER[st.tab]?.();
   backButton();
 }
+const canBack = () => !$('#sheet').hidden || SUB.includes(st.tab);
+const back = () => { if (!$('#sheet').hidden) closeSheet(); else { st.tab = 'more'; render(); } };
 function backButton() {
-  if (!tg?.BackButton) return;
-  const need = !$('#sheet').hidden || SUB.includes(st.tab);
-  need ? tg.BackButton.show() : tg.BackButton.hide();
+  if (tg) canBack() ? tg.BackButton?.show() : tg.BackButton?.hide();
+  else if (canBack() && !history.state) history.pushState(1, ''); // системное «назад» закроет окно, а не приложение
 }
-tg?.BackButton?.onClick(() => {
-  if (!$('#sheet').hidden) closeSheet(); else { st.tab = 'more'; render(); }
-});
+tg?.BackButton?.onClick(back);
+if (!tg) addEventListener('popstate', () => { if (canBack()) back(); });
 
 function opRow(o) {
   const a = D.A[o.acc], c = D.C[o.cat], t = D.A[o.to_acc];
@@ -580,7 +584,29 @@ function more() {
     <h4>Ввод в чате с ботом</h4>
     <p class="hint">«2552 продукты лапша» — расход с последнего счёта<br>«1000 бизнес кредит» — со счёта, начинающегося на «кредит»<br>«+1800 подработки» — доход<br>/balance — остатки, /today — за сегодня. Под записью есть «↩️ Отменить»</p>
     <button class="op" data-a="nameForm"><b>👋 Имя профиля</b><span class="hint">${esc(D.user.name || 'не указано')} ›</span></button>
-    ${D.user.name ? `<label class="op"><b>🏙 Город приветствия</b><select data-in="city" style="width:auto;background:var(--bg2);border:0;border-radius:8px;padding:6px"><option value="">Все по очереди</option>${Object.entries(CITIES).map(([c, [n]]) => `<option value="${c}" ${c === fixedCity() ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}`;
+    ${D.user.name ? `<label class="op"><b>🏙 Город приветствия</b><select data-in="city" style="width:auto;background:var(--bg2);border:0;border-radius:8px;padding:6px"><option value="">Все по очереди</option>${Object.entries(CITIES).map(([c, [n]]) => `<option value="${c}" ${c === fixedCity() ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : ''}
+    ${tg ? '<button class="op" data-a="web"><b>🌐 Открыть в браузере</b><span class="hint">и поставить иконку ›</span></button>' : '<button class="op" data-a="logout"><b>🚪 Выйти</b><span>›</span></button>'}`;
+}
+
+// ----- Вход в браузере -----
+function loginPage() {
+  if (document.body.classList.contains('out')) return;
+  document.body.classList.add('out');
+  $('#sheet').hidden = true;
+  const how = matchMedia('(display-mode:standalone)').matches ? '' : `<p class="hint" style="margin-top:26px">Чтобы пользоваться как приложением, сначала поставьте иконку, а входите уже через неё.<br>
+    iPhone: Safari → «Поделиться» → «На экран „Домой“».<br>Android и компьютер: меню Chrome → «Установить».</p>`;
+  $('#main').innerHTML = `<form class="login"><img src="icon-192.png" alt=""><h1>Вход</h1>
+    <p class="hint">Код пришлёт бот в Telegram. Если кнопка не сработала, напишите ему /login</p>
+    <a class="big" id="botLink" target="_blank" rel="noopener" hidden>Получить код в Telegram</a>
+    <input name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="Код из 10 цифр" aria-label="Код из 10 цифр" required>
+    <p role="alert"></p><button class="big">Войти</button>${how}</form>`;
+  call('bot').then(({ name }) => { if (name) Object.assign($('#botLink'), { href: `https://t.me/${name}?start=login`, hidden: false }); }).catch(() => {});
+  $('.login').onsubmit = (e) => {
+    e.preventDefault();
+    const err = $('.login [role=alert]');
+    err.textContent = '';
+    once(() => call('login', { code: e.target.code.value })).then((r) => { if (r) location.reload(); }, (x) => { haptic('error'); err.textContent = x.message; });
+  };
 }
 
 function catsPage() {
@@ -916,6 +942,8 @@ const A = {
   },
   retry: () => { $('#main').innerHTML = '<p class="hint">Загрузка…</p>'; start(); },
   closeSheet,
+  web: () => tg.openLink(location.origin + '/'),
+  logout: () => ask('Выйти на этом устройстве?', (ok) => ok && act(async () => { await call('logout'); keepName(''); location.reload(); })),
   nameForm,
   newBudget: () => budgetForm(null),
   editBudget: (id) => budgetForm(D.budgets.find((b) => b.id === +id)),
@@ -990,7 +1018,7 @@ function nameForm() {
     if (v.name) greet(v.name);
   });
 }
-const start = () => load().catch((e) => { $('#main').innerHTML = `<p class="hint">${esc(e.message)}</p><button class="big" data-a="retry">Повторить</button>`; });
+const start = () => load().catch((e) => { if (!document.body.classList.contains('out')) $('#main').innerHTML = `<p class="hint">${esc(e.message)}</p><button class="big" data-a="retry">Повторить</button>`; });
 // графики грузятся отдельно и не задерживают запуск; пришли позже открытия отчёта — дорисовать
 $('#chartjs')?.addEventListener('load', () => { if (D && st.tab === 'reports') render(); });
 const known = savedName(), first = start();

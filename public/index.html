@@ -4,7 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Финансы</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme:dark)"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<script>
+// Скрипт Telegram нужен только внутри него: в браузере он лишь задержал бы запуск, а без доступа к telegram.org — надолго.
+// Telegram передаёт данные в адресе; при перезагрузке страницы их хранит его же скрипт в sessionStorage.
+(() => {
+  let on = location.hash.includes('tgWebApp');
+  try { on ||= !!sessionStorage.getItem('__telegram__initParams'); } catch {}
+  if (on) window.tgReady = new Promise((r) => {
+    const s = document.createElement('script');
+    s.src = 'https://telegram.org/js/telegram-web-app.js'; s.onload = s.onerror = r;
+    document.head.append(s);
+    document.documentElement.style.visibility = 'hidden'; // до цветов темы не показываем, иначе мелькнёт чужой фон
+  }).then(() => { document.documentElement.style.visibility = ''; });
+  else document.documentElement.className = 'web';
+})();
+</script>
 <script async id="chartjs" src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
 :root{
@@ -13,6 +30,9 @@
   --btn:var(--tg-theme-button-color,#2f80ed); --btx:var(--tg-theme-button-text-color,#fff);
   --red:#ff6b4a; --green:#34c759; --line:color-mix(in srgb,var(--hint) 25%,transparent);
 }
+/* вне Telegram тему задаёт телефон */
+.web{color-scheme:dark}
+@media (prefers-color-scheme:light){.web{color-scheme:light;--tg-theme-bg-color:#fff;--tg-theme-secondary-bg-color:#efeff4;--tg-theme-text-color:#1c1c1e;--tg-theme-hint-color:#6d6d72}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.35 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding-bottom:calc(96px + max(env(safe-area-inset-bottom),var(--tg-safe-area-inset-bottom,0px)))}
 button,input,select{font:inherit;color:inherit}
@@ -130,6 +150,14 @@ body.busy :is(.keypad,.cats,.form,.sheet .big,.sheet .danger){pointer-events:non
 #toast button{pointer-events:none;white-space:nowrap;color:#6ab7ff;font-weight:600;padding:10px 4px 10px 14px;margin:-8px 0}
 #toast.show button{pointer-events:auto}
 #sheet:not([hidden])~#toast:has(button){display:none} /* «Отменить» не должно закрывать кнопки формы */
+/* экран входа в браузере */
+body.out #nav{display:none}
+.login{max-width:340px;margin:12vh auto 0;text-align:center}
+.login img{width:84px;height:84px;border-radius:20px}
+.login h1{font-size:24px;margin:14px 0 6px}
+.login .big{text-decoration:none} .login [hidden]{display:none}
+.login input{width:100%;margin-top:22px;padding:12px;border:0;border-radius:12px;background:var(--bg2);font-size:22px;text-align:center;letter-spacing:.08em}
+.login [role=alert]{color:var(--red);min-height:20px;margin:8px 0 0}
 /* приветствие при запуске, сцена — greet.js */
 #greet{position:fixed;inset:0;z-index:30;overflow:hidden;transition:opacity .45s ease,transform .45s ease}
 #greet.bye{opacity:0;transform:scale(1.04);pointer-events:none}
