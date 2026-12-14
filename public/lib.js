@@ -16,7 +16,9 @@ export function evalExpr(s) {
 }
 
 export function parseEntry(text) {
-  const m = text.trim().match(/^(\+)?\s*(\d[\d.,]*(?:\s*[-+*×/÷]\s*\d[\d.,]*)*)\s*(.*)$/s);
+  // «10 000 продукты»: пробелы между разрядами — часть суммы, иначе записалось бы 10
+  text = text.trim().replace(/^(\+?\s*)(\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?![\dа-яёa-z])/i, (_, plus, n) => plus + n.replace(/\D/g, ''));
+  const m = text.match(/^(\+)?\s*(\d[\d.,]*(?:\s*[-+*×/÷]\s*\d[\d.,]*)*)\s*(.*)$/s);
   if (!m) return null;
   const v = evalExpr(m[2]);
   if (!isFinite(v) || v <= 0) return null;

@@ -15,6 +15,7 @@ const S = {
 };
 
 export const sceneOf = (h) => (h < 5 || h >= 23 ? 'night' : h < 8 ? 'dawn' : h < 12 ? 'morning' : h < 17 ? 'day' : h < 20 ? 'sunset' : 'evening');
+export const hiOf = (h) => S[sceneOf(h)].hi;
 
 const H = 844, SHORE = 742; // высота холста и линия воды
 

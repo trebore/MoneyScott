@@ -29,7 +29,7 @@ export default {
         // на ошибку всё равно отвечаем 200: иначе Telegram пришлёт то же сообщение снова и расход запишется дважды
         try {
           if (upd.message?.text) await onMessage(env, upd.message);
-          if (upd.callback_query) await onCallback(env, upd.callback_query);
+          if (upd.callback_query) await onCallback(env, upd.callback_query, upd.update_id);
         } catch (e) {
           console.log('bot', e.stack || e);
           const chat = (upd.message || upd.callback_query?.message)?.chat.id;
@@ -70,7 +70,8 @@ async function setup(env, origin) {
   return {
     webhook: await tg(env, 'setWebhook', { url: origin + '/tg', secret_token: env.WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query'] }),
     menu: await tg(env, 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Финансы', web_app: { url: origin + '/' } } }),
-    cmds: await tg(env, 'setMyCommands', { commands: [{ command: 'start', description: 'Главное меню' }, { command: 'help', description: 'Как вводить' }, { command: 'login', description: 'Код для входа в браузере' }] }),
+    cmds: await tg(env, 'setMyCommands', { commands: [['start', 'Главное меню'], ['today', 'Записи за сегодня'], ['find', 'Поиск по записям'], ['balance', 'Остатки на счетах'],
+      ['budget', 'Бюджет на месяц'], ['help', 'Как вводить'], ['login', 'Код для входа в браузере']].map(([command, description]) => ({ command, description })) }),
   };
 }
 
@@ -98,21 +99,27 @@ export const activeAccounts = async (env, uid) =>
   (await env.DB.prepare('SELECT * FROM accounts WHERE uid=? AND archived=0 ORDER BY sort, id').bind(uid).all()).results;
 
 export const catsByUsage = async (env, uid, kind) => (await env.DB.prepare(
-  `SELECT c.*, (SELECT COUNT(*) FROM ops o WHERE o.uid=c.uid AND o.cat=c.id AND o.date>=date('now','-90 day')) n
-   FROM cats c WHERE c.uid=? AND c.kind=? AND c.archived=0 ORDER BY n DESC, c.name`).bind(uid, kind).all()).results;
+  `SELECT c.*, COALESCE(o.n, 0) n FROM cats c
+   LEFT JOIN (SELECT cat, COUNT(*) n FROM ops WHERE uid=?1 AND date>=date('now','-90 day') GROUP BY cat) o ON o.cat=c.id
+   WHERE c.uid=?1 AND c.kind=?2 AND c.archived=0 ORDER BY n DESC, c.name`).bind(uid, kind).all()).results;
 
-export const BAL = `a.init
-  + COALESCE((SELECT SUM(CASE WHEN o.kind='inc' THEN o.amt ELSE -o.amt END) FROM ops o WHERE o.acc=a.id AND o.uid=a.uid), 0)
-  + COALESCE((SELECT SUM(o.to_amt) FROM ops o WHERE o.to_acc=a.id AND o.uid=a.uid AND o.kind='tr'), 0)`;
-export const accBalance = async (env, acc) => (await env.DB.prepare(`SELECT ${BAL} bal FROM accounts a WHERE a.id=?`).bind(acc.id).first()).bal;
+// Счета с остатками (cash). История читается дважды, а не дважды на каждый счёт: бесплатный предел D1 — 5 млн строк в сутки
+export const withBalance = async (env, uid) => (await env.DB.prepare(
+  `SELECT a.*, a.init + COALESCE(s.v, 0) cash FROM accounts a LEFT JOIN (SELECT acc, SUM(v) v FROM (
+     SELECT acc, CASE WHEN kind='inc' THEN amt ELSE -amt END v FROM ops WHERE uid=?1
+     UNION ALL SELECT to_acc, to_amt FROM ops WHERE uid=?1 AND kind='tr') GROUP BY acc) s ON s.acc=a.id
+   WHERE a.uid=?1 ORDER BY a.sort, a.id`).bind(uid).all()).results;
 
+// created — ключ от повторов: Telegram при сбое присылает то же сообщение ещё раз. Возвращает id записи.
 export async function insertOp(env, uid, o) {
-  const r = await env.DB.prepare(
-    'INSERT INTO ops(uid,date,kind,acc,amt,cat,to_acc,to_amt,note,created) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING *')
-    .bind(uid, o.date, o.kind, o.acc, o.amt, o.cat ?? null, o.to_acc ?? null, o.to_amt ?? null, o.note || '', Date.now()).first();
+  const created = o.created || Date.now();
+  const r = await env.DB.prepare(`INSERT INTO ops(uid,date,kind,acc,amt,cat,to_acc,to_amt,note,created) SELECT ?,?,?,?,?,?,?,?,?,?
+    ${o.created ? 'WHERE NOT EXISTS (SELECT 1 FROM ops WHERE uid=? AND created=?)' : ''} RETURNING id`)
+    .bind(uid, o.date, o.kind, o.acc, o.amt, o.cat ?? null, o.to_acc ?? null, o.to_amt ?? null, o.note || '', created, ...(o.created ? [uid, created] : [])).first()
+    || await env.DB.prepare('SELECT id FROM ops WHERE uid=? AND created=?').bind(uid, created).first();
   await fixRub(env);
   await env.DB.prepare('UPDATE users SET last_acc=? WHERE id=?').bind(o.acc, uid).run();
-  return r;
+  return r.id;
 }
 
 // ---------- Курсы ----------
@@ -216,15 +223,12 @@ async function userQuotes(env, uid, force, ctx) {
 }
 
 // Стоимость бумаг по счетам, в валюте счёта
+// Цены берём из базы (их обновляет расписание), чтобы кнопки бота не ждали Yahoo.
 export async function holdingsByAcc(env, uid) {
-  const { holdings, quotes } = await userQuotes(env, uid);
-  const rates = await getRates(env);
-  const accs = Object.fromEntries((await env.DB.prepare('SELECT id, cur FROM accounts WHERE uid=?').bind(uid).all()).results.map((a) => [a.id, a.cur]));
-  const out = {};
-  for (const h of holdings) {
-    const q = quotes[h.symbol];
-    if (q && accs[h.acc]) out[h.acc] = (out[h.acc] || 0) + conv(h.qty * q.price * 100, q.cur, accs[h.acc], rates);
-  }
+  const { results } = await env.DB.prepare(`SELECT h.acc, h.qty, q.price, q.cur, a.cur acur FROM holdings h
+    JOIN quotes q ON q.symbol=h.symbol JOIN accounts a ON a.id=h.acc WHERE h.uid=?`).bind(uid).all();
+  const rates = results.length ? await getRates(env) : {}, out = {};
+  for (const h of results) out[h.acc] = (out[h.acc] || 0) + conv(h.qty * h.price * 100, h.cur, h.acur, rates);
   return out;
 }
 
